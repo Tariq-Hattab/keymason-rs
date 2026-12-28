@@ -1,6 +1,6 @@
 # Continuous integration
 
-On pull requests and pushes to `main`, [continuous integration (CI)](../.github/workflows/ci.yml)
+On pull requests and pushes to `master`, [continuous integration (CI)](../.github/workflows/ci.yml)
 checks commit messages, whitespace, secrets (Gitleaks), spelling (typos)
 and license information ([REUSE](../REUSE.toml)).
 The changed files determine which other jobs run.
@@ -83,7 +83,7 @@ even if the dependencies haven't changed.
 
 | Who | Step |
 | --- | --- |
-| Maintainer | [Update the version and lockfiles](releases.md), date the changelog entry and merge into `main`. |
+| Maintainer | [Update the version and lockfiles](releases.md), date the changelog entry and merge into `master`. |
 | CI | Run Vale, verify all six packages and run any other checks the changes require. |
 | [Release workflow](../.github/workflows/release.yml) | After CI passes, verify the checksums and draft a GitHub release with the notes and archives. |
 | Maintainer | Review the draft and publish it on GitHub. |

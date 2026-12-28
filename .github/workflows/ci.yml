@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -230,7 +230,7 @@ jobs:
     needs: [changes, lint, prose, advisories, windows, macos, hosted, linux_libraries, linux, fuzz]
     if: >-
       ${{ !cancelled() && !failure() &&
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/master' &&
       needs.changes.result == 'success' && needs.lint.result == 'success' &&
       needs.linux.result == 'success' && needs.prose.result == 'success' &&
       fromJSON(needs.changes.outputs.plan).release != '' }}

@@ -6,14 +6,14 @@
 2. Move the [Unreleased](../CHANGELOG.md#unreleased) entries under a new
    heading such as `## 0.12.0 - 2026-12-27`. Use the release date and
    leave `## Unreleased` above it.
-3. Merge the changes into `main`. The [release workflow](../.github/workflows/release.yml)
+3. Merge the changes into `master`. The [release workflow](../.github/workflows/release.yml)
    drafts a GitHub release for that commit once [continuous integration](ci.md) passes.
 4. Review the notes, target commit and six archives before publishing
    the draft on GitHub. All crates keep `publish = false`.
 
-If a later push to `main` has no new release entry, it won't retry a
+If a later push to `master` has no new release entry, it won't retry a
 failed draft. Rerun the failed job on the original push in GitHub Actions.
-It uses that commit and its packages as long as the commit remains on `main`.
+It uses that commit and its packages as long as the commit remains on `master`.
 
 ## Checking packages locally
 

@@ -14,7 +14,7 @@ permissions:
 jobs:
   draft:
     name: Verify packages and create draft
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -40,10 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          comparison="repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main"
+          comparison="repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...master"
           status=$(gh api "$comparison?per_page=1" --jq .status)
           if [[ "$status" != identical && "$status" != ahead ]]; then
-            echo "The release commit is no longer on main." >&2
+            echo "The release commit is no longer on master." >&2
             exit 1
           fi
           tag="v$VERSION"
