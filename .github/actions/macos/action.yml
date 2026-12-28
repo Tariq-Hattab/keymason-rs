@@ -92,10 +92,13 @@ runs:
           echo "OPENSSL_LIBS=ssl:crypto:jitterentropy"
           echo "OPENSSL_STATIC=1"
         } >> "$GITHUB_ENV"
-    - name: Save observed OpenSSL test skips for review
+    - name: Save OpenSSL skip reports and locale test logs
       if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: macos-openssl-skips-${{ github.job }}-${{ github.run_attempt }}
-        path: ~/keymason-target/tmp/fips-install/build/logs/*-test-skips.json
+        path: |
+          ~/keymason-target/tmp/fips-install/build/logs/*-test-skips.json
+          ~/keymason-target/tmp/fips-install/build/logs/*-tests/02-test_localetest.t.log
+          ~/keymason-target/tmp/fips-install/build/logs/*-tests/02-test_localetest.t.stderr.log
         if-no-files-found: warn
