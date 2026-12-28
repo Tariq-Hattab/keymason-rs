@@ -20,6 +20,10 @@ runs:
           echo "KEYMASON_SYS_DIR=$HOME/keymason-target/tmp/fips-install"
           echo "KEYMASON_TEST_DIRECTORY=$HOME/keymason-tests"
         } >> "$GITHUB_ENV"
+    - name: Prevent other accounts from replacing Xcode during the build
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: sudo /bin/chmod go-w /Applications
     - name: Prepare a private tool directory
       shell: bash
       run: |
