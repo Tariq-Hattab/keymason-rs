@@ -222,7 +222,7 @@ fn recipe_environment(cx: &Context, tree: &Path) -> Result<crate::command::Envir
 /// - Its skips and failed `TODO` tests differ from the reviewed list.
 ///
 /// Record skips even when the run fails. Write `<component>-test-skips.json`
-/// in the reviewed list's format for this host and component.
+/// in the reviewed list's format for this target and component.
 fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<TestReport, Error> {
     let name = kind.name();
     let expected = expected_skips(cx.platform, kind)?;
@@ -343,11 +343,7 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
     let mut observed = observed
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
-    for entry in &mut observed {
-        entry.platforms = Some(vec![cx.platform.host.name().to_owned()]);
-        entry.builds = Some(vec![name.to_owned()]);
-    }
-    observed.sort();
+    prepare_skip_report(&mut observed, cx.platform, kind);
     let skips_file = cx.logs.join(format!("{name}-test-skips.json"));
     write_new(&skips_file, render(&observed)?.as_bytes())?;
     let mut failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -363,6 +359,15 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
         recipes: recipes.len(),
         skips: observed,
     })
+}
+
+fn prepare_skip_report(entries: &mut [Entry], platform: Platform, kind: Component) {
+    for entry in entries.iter_mut() {
+        entry.platforms = Some(vec![platform.host.name().to_owned()]);
+        entry.target = Some(platform.target.to_owned());
+        entry.builds = Some(vec![kind.name().to_owned()]);
+    }
+    entries.sort();
 }
 
 /// An unexpected skip can hide a missing prerequisite. Fail the recipe for any
@@ -599,6 +604,30 @@ mod tests {
                 assert!(check_recipe("1..1\nnot ok 1\n", "", listed).is_err());
             }
         }
+    }
+
+    #[test]
+    fn standalone_skip_reports_keep_the_observed_target_and_component() {
+        let recipe = "20-test_speed.t";
+        let expected = super::expected_skips(APPLE_SILICON, Component::Provider).unwrap();
+        let output = "1..4\nok 1 # skip unexpected\nok 2\nok 3\n\
+                      ok 4 # skip Multiblock is not supported by this OpenSSL build\n";
+        let mut skips = super::observed(recipe, output, &expected[recipe]);
+        super::prepare_skip_report(&mut skips, APPLE_SILICON, Component::Provider);
+        let report = render(&skips).unwrap();
+        let matching = skips_for(&report, APPLE_SILICON, Component::Provider).unwrap();
+        assert_eq!(matching[recipe].len(), 2);
+        check_recipe(output, "", &matching[recipe]).unwrap();
+        assert!(
+            skips_for(&report, INTEL_MAC, Component::Provider)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            skips_for(&report, APPLE_SILICON, Component::Libcrypto)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
