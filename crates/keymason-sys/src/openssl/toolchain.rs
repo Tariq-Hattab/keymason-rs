@@ -68,14 +68,13 @@ pub(super) fn find_tools(
                 let includes = compiler_include_output(&driver, compiler, env)?;
                 check_compiler_includes(&includes, &mut checked)?;
             }
-            // GNU binutils takes `--version`. Apple's tools take `-V` only.
-            let version: &[&str] = if host == Host::Linux {
-                &["--version"]
+            if host == Host::Macos {
+                tools.add_apple_ar(env)?;
+                tools.add_from_path("ranlib", &["-V"], VersionOutput::Stdout, env)?;
             } else {
-                &["-V"]
-            };
-            for archiver in ["ar", "ranlib"] {
-                tools.add_from_path(archiver, version, VersionOutput::Stdout, env)?;
+                for archiver in ["ar", "ranlib"] {
+                    tools.add_from_path(archiver, &["--version"], VersionOutput::Stdout, env)?;
+                }
             }
         }
     }
