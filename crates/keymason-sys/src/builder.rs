@@ -87,14 +87,19 @@ impl Build {
     /// To avoid mixing files from different builds, use a new output
     /// directory after a failed build. A completed installation can be
     /// reused if [verification](crate::verify_install) succeeds and the
-    /// build tools match the recorded versions, paths and hashes.
+    /// build tools match their entries in `openssl-build.json`.
     ///
     /// # Programs
     ///
     /// The build checks each directly selected program before running it
-    /// and records its path, version and SHA-256. It checks Perl's module
-    /// folders, the helper folders reported by Unix compilers and the CMake
-    /// module root before using them to build the libraries.
+    /// and records its path and SHA-256 hash. It also records the version
+    /// when available.
+    ///
+    /// On macOS, `tools.ar` omits `version` because Apple's `ar` has no
+    /// version option. Use `path` and `sha256` to identify `ar`.
+    ///
+    /// The build also checks Perl's module folders, the helper folders
+    /// reported by Unix compilers and the CMake module root.
     ///
     /// To prevent another account from substituting a helper such as `ar`,
     /// the build removes unsafe directories from `PATH`. CMake searches
