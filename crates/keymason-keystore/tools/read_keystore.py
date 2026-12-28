@@ -253,6 +253,9 @@ def verify_audit(body: Any, master_key: bytes, store_id: bytes) -> int:
 
 
 def aes_ecb(key: bytes, block: bytes) -> bytes:
+    """Key checks and XAES derivation need a single AES block."""
+    if len(block) != 16:
+        raise ValueError("An AES block must contain exactly 16 bytes.")
     encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
     return encryptor.update(block) + encryptor.finalize()
 
