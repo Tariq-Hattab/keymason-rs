@@ -377,7 +377,7 @@ pub(crate) fn verify(install: &Path, platform: Platform) -> Result<Value, Error>
 }
 
 /// Accepts an existing install for reuse when [`verify`] accepts it and the
-/// same programs built it. Programs match by path, version and hash.
+/// same programs built it. Compare paths, hashes and any recorded versions.
 pub(super) fn reuse(install: &Path, platform: Platform, tools: &Tools) -> Result<(), Error> {
     let record = verify(install, platform)?;
     let tools = serde_json::to_value(tools).map_err(|error| Error::new(error.to_string()))?;

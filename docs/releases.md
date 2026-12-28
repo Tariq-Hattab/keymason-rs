@@ -9,7 +9,8 @@
 3. Merge the changes into `master`. The [release workflow](../.github/workflows/release.yml)
    drafts a GitHub release for that commit once [continuous integration](ci.md) passes.
 4. Review the notes, target commit and six archives before publishing
-   the draft on GitHub. All crates keep `publish = false`.
+   the draft on GitHub. Publishing the six workspace crates to crates.io
+   is a separate step. The fuzz crate stays private.
 
 If a later push to `master` has no new release entry, it won't retry a
 failed draft. Rerun the failed job on the original push in GitHub Actions.
