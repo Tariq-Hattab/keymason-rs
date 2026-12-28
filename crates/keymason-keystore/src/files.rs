@@ -898,7 +898,7 @@ mod tests {
     fn a_keystore_under_a_sticky_folder_root_owns_opens() {
         use crate::test_utils::token_lock;
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        // On macOS, /tmp links to /private/tmp. Protected paths reject links.
+        // On macOS, `/tmp` links to `/private/tmp`. Protected paths reject links.
         let root = std::fs::canonicalize("/tmp").expect("resolve /tmp");
         let metadata = std::fs::symlink_metadata(&root).expect("temporary directory");
         assert!(
