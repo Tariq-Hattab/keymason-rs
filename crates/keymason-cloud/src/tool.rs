@@ -871,8 +871,11 @@ mod tests {
         let service = Service::install();
         let shared = test_folder("shared-tool-path-");
         allow_other_accounts(shared.path());
-        std::os::unix::fs::symlink("/usr/bin/echo", shared.path().join("gcloud"))
-            .expect("plant the link");
+        let alias = shared.path().join("gcloud");
+        let other = service.folder().join("aws");
+        std::os::unix::fs::symlink(&other, &alias).expect("plant the link");
+        let first = which::which_in("gcloud", Some(shared.path()), service.folder()).unwrap();
+        assert_eq!(first.canonicalize().unwrap(), other.canonicalize().unwrap());
         let searched = TEST_SEARCH_PATH.with(|cell| cell.borrow().clone().expect("search path"));
         let mut folders = vec![shared.path().to_path_buf()];
         folders.extend(std::env::split_paths(&searched));
@@ -880,16 +883,9 @@ mod tests {
             .with(|cell| *cell.borrow_mut() = Some(std::env::join_paths(folders).expect("PATH")));
 
         let resolved = resolve_program("gcloud").expect("the protected stand-in");
-        assert!(
-            resolved.starts_with(service.folder()),
-            "{}",
-            resolved.display()
-        );
-        assert_ne!(
+        assert_eq!(
             resolved,
-            std::path::Path::new("/usr/bin/echo")
-                .canonicalize()
-                .expect("echo")
+            service.folder().join("gcloud").canonicalize().unwrap()
         );
     }
 
@@ -947,6 +943,8 @@ mod tests {
             ("COMSPEC", "C:\\planted\\cmd.exe"),
             ("PATHEXT", ".JS;.EXE"),
             ("PWD", "/untrusted/caller"),
+            ("SHLVL", "17"),
+            ("__CF_USER_TEXT_ENCODING", "planted"),
             ("PATH", "planted"),
         ]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
@@ -1118,6 +1116,20 @@ mod tests {
         assert!(names.lines().any(|name| name == "PATH"), "{names}");
     }
 
+    // The shell and macOS can add variables after Keymason clears the
+    // environment. Check which ones appear even with an empty environment.
+    #[cfg(unix)]
+    fn wrapper_environment(service: &Service, report: &std::path::Path) -> String {
+        let output = std::process::Command::new(service.folder().join("gcloud"))
+            .args(["auth", "print-access-token", "--format", "value(token)"])
+            .current_dir(service.folder())
+            .env_clear()
+            .output()
+            .expect("run the mock with an empty environment");
+        assert!(output.status.success(), "{:?}", output.stderr);
+        std::fs::read_to_string(report).expect("wrapper environment")
+    }
+
     /// Running in the caller's directory could pick up a local `python` or
     /// `tmpfile`. Start the tool in its own directory and allow only absolute
     /// search paths.
@@ -1188,12 +1200,22 @@ mod tests {
             .chain(SET_VARIABLES.iter().map(|(name, _)| name))
             .chain(ROOTS_VARIABLES)
             .chain(&pinned);
+        #[cfg(unix)]
+        let wrapper = wrapper_environment(&service, &report_file);
         // Each line before the reported values is a variable's name.
         for name in names.lines().take_while(|line| !line.contains(['=', ':'])) {
             // /bin/sh sets `PWD` when it starts the Unix stand-in. It must
             // identify the tool's own working directory, never the caller's.
             if cfg!(unix) && name == "PWD" {
                 assert_eq!(std::path::PathBuf::from(value("PWD")), folder);
+                continue;
+            }
+            #[cfg(unix)]
+            if matches!(name, "SHLVL" | "__CF_USER_TEXT_ENCODING") {
+                assert!(
+                    wrapper.lines().any(|line| line == name),
+                    "{name} reached the tool"
+                );
                 continue;
             }
             assert!(

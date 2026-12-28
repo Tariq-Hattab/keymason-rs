@@ -2,8 +2,8 @@
 // SPDX-FileContributor: Tariq Hattab
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
-//! Check each program's permissions before the first run. Record its path,
-//! version and SHA-256 so the build record identifies the tool used.
+//! Check permissions before running a tool. Record its path, SHA-256 and
+//! version when available.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -21,7 +21,8 @@ use crate::protection::check_program;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Tool {
     path: String,
-    version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
     sha256: String,
     #[serde(skip)]
     resolved: PathBuf,
@@ -64,7 +65,15 @@ impl Tools {
             .map_err(|error| Error::new(format!("The build will not run {name}: {error}")))?;
         let mut probe = Command::new(&resolved);
         probe.args(version_arguments);
-        let version = version(probe, output, env)?;
+        self.record(name, resolved, Some(version(probe, output, env)?))
+    }
+
+    fn record(
+        &mut self,
+        name: &str,
+        resolved: PathBuf,
+        version: Option<String>,
+    ) -> Result<PathBuf, Error> {
         let tool = Tool {
             path: resolved.to_string_lossy().replace('\\', "/"),
             version,
@@ -83,13 +92,24 @@ impl Tools {
         output: VersionOutput,
         env: &Environment,
     ) -> Result<PathBuf, Error> {
-        let path = env.find_tool(name).ok_or_else(|| {
+        let path = Self::required(name, env)?;
+        self.add(name, &path, version_arguments, output, env)
+    }
+
+    // Apple's `ar -V` prints the `ranlib` command. It has no version option.
+    pub(crate) fn add_apple_ar(&mut self, env: &Environment) -> Result<(), Error> {
+        let path = Self::required("ar", env)?;
+        self.record("ar", check_program(&path)?, None)?;
+        Ok(())
+    }
+
+    fn required(name: &str, env: &Environment) -> Result<PathBuf, Error> {
+        env.find_tool(name).ok_or_else(|| {
             Error::new(format!(
                 "Required {name} is not on the build PATH{}",
                 env.left_out_note()
             ))
-        })?;
-        self.add(name, &path, version_arguments, output, env)
+        })
     }
 
     /// The file the checked program `name` resolved to, if it was added.
@@ -244,6 +264,34 @@ mod tests {
     }
 
     #[test]
+    fn apple_ar_is_checked_and_hashed_without_a_version_probe() {
+        let dir = crate::test_utils::trusted_tempdir();
+        let path = dir
+            .path()
+            .join(format!("ar{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&path, b"#!/bin/sh\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut env = Environment::allowlisted().unwrap();
+        env.set("PATH", dir.path().to_string_lossy());
+        env.keep_safe_path().unwrap();
+        let mut tools = Tools::default();
+        tools.add_apple_ar(&env).unwrap();
+        let record = serde_json::to_value(&tools).unwrap();
+        assert!(record["ar"].get("version").is_none());
+        assert_eq!(
+            record["ar"]["sha256"],
+            crate::files::sha256_file(&path).unwrap()
+        );
+        assert_eq!(tools.get("ar"), Some(path.as_path()));
+        crate::test_utils::open_to_everyone(&path);
+        assert!(Tools::default().add_apple_ar(&env).is_err());
+    }
+
+    #[test]
     fn records_a_checked_tool_by_hash_and_version() {
         let env = Environment::allowlisted().unwrap();
         let mut tools = Tools::default();
@@ -261,7 +309,7 @@ mod tests {
             .unwrap();
         let tool = &tools.0["shell"];
         assert_eq!(tool.sha256, crate::files::sha256_file(&resolved).unwrap());
-        assert!(!tool.version.is_empty());
+        assert!(!tool.version.as_ref().unwrap().is_empty());
         assert_eq!(tools.get("shell"), Some(resolved.as_path()));
     }
 
@@ -281,7 +329,7 @@ mod tests {
                 &env,
             )
             .unwrap();
-        let version = &tools.0["shell"].version;
+        let version = tools.0["shell"].version.as_ref().unwrap();
         assert!(version.starts_with("v1[31m0"), "{version:?}");
         assert!(!version.chars().any(char::is_control), "{version:?}");
         assert!(
@@ -303,7 +351,7 @@ mod tests {
         tools
             .add("perl", shell, &["-c", warning], VersionOutput::Stdout, &env)
             .unwrap();
-        assert_eq!(tools.0["perl"].version, "v5.38.2");
+        assert_eq!(tools.0["perl"].version.as_deref(), Some("v5.38.2"));
         // A usage line on standard output and the banner on standard error,
         // as cl.exe prints them, in English and in French. The script prints
         // the banner only when the probe requests English.
@@ -322,7 +370,11 @@ mod tests {
                     &env,
                 )
                 .unwrap();
-            assert_eq!(tools.0["cl"].version, "19.44.35228", "{banner}");
+            assert_eq!(
+                tools.0["cl"].version.as_deref(),
+                Some("19.44.35228"),
+                "{banner}"
+            );
         }
         assert_eq!(
             super::version_number("Version 14.44.35228.0\nCopyright (C)."),

@@ -111,13 +111,19 @@ pub(crate) fn detect() -> Result<Platform, Error> {
     if !arm && !cfg!(target_arch = "x86_64") {
         return Err(Error::new("Supported architectures: x86-64 and AArch64"));
     }
-    let target = match (host, arm) {
-        (Host::Windows, false) => "VC-WIN64A",
-        (Host::Windows, true) => "VC-WIN64-ARM",
-        (Host::Linux, false) => "linux-x86_64",
-        (Host::Linux, true) => "linux-aarch64",
-        (Host::Macos, false) => "darwin64-x86_64-cc",
-        (Host::Macos, true) => "darwin64-arm64-cc",
-    };
-    Ok(Platform { host, target })
+    Ok(Platform::new(host, arm))
+}
+
+impl Platform {
+    pub(crate) const fn new(host: Host, arm: bool) -> Self {
+        let target = match (host, arm) {
+            (Host::Windows, false) => "VC-WIN64A",
+            (Host::Windows, true) => "VC-WIN64-ARM",
+            (Host::Linux, false) => "linux-x86_64",
+            (Host::Linux, true) => "linux-aarch64",
+            (Host::Macos, false) => "darwin64-x86_64-cc",
+            (Host::Macos, true) => "darwin64-arm64-cc",
+        };
+        Self { host, target }
+    }
 }

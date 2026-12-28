@@ -898,17 +898,20 @@ mod tests {
     fn a_keystore_under_a_sticky_folder_root_owns_opens() {
         use crate::test_utils::token_lock;
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let metadata = std::fs::metadata("/tmp").expect("/tmp");
+        // On macOS, /tmp links to /private/tmp. Protected paths reject links.
+        let root = std::fs::canonicalize("/tmp").expect("resolve /tmp");
+        let metadata = std::fs::symlink_metadata(&root).expect("temporary directory");
         assert!(
-            metadata.uid() == 0 && metadata.mode() & 0o1000 != 0,
-            "/tmp is a sticky folder root owns"
+            metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o1000 != 0,
+            "expected a root-owned sticky directory at {}",
+            root.display()
         );
         let _token = token_lock();
         let folder = tempfile::Builder::new()
             .prefix("keymason-keystore-test-")
             .permissions(std::fs::Permissions::from_mode(0o700))
             .disable_cleanup(true)
-            .tempdir_in("/tmp")
+            .tempdir_in(root)
             .expect("folder");
         let (path, store, text) = new_store(folder.path());
         drop(store);

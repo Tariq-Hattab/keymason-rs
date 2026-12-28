@@ -11,7 +11,7 @@ use super::Context;
 use super::tap::{Entry, check_recipe, observed};
 use crate::Error;
 use crate::command::{run_logged, spawn_logged};
-use crate::files::write_new;
+use crate::files::{sha256_file, write_new};
 use crate::platform::{Host, Platform};
 use crate::protection::create_private_directory;
 use crate::sources::{
@@ -138,23 +138,22 @@ pub(super) fn build_component(
         &cx.logs.join(format!("{name}-build.log")),
     )?;
     add_fuzz_inputs(cx, &tree, fuzz_inputs, inputs)?;
-    if cx.platform.host == Host::Windows {
-        name_test_provider(&tree)?;
-    }
+    name_test_provider(&tree, cx.platform.host)?;
     let report = run_component_tests(cx, kind, &tree)?;
     Ok((tree, report))
 }
 
-/// Copies OpenSSL's test provider to `test/p_test.so`. `prov_config_test` and
-/// `test/pathed.cnf` load `test/p_test.so` on every system, and a Windows
-/// build writes the provider to `test/p_test.dll`. Without the copy, the test
-/// skips its check that a configuration file can give a provider's path.
-/// This step runs after the build, so the copy never reaches the built
-/// libraries.
-fn name_test_provider(tree: &Path) -> Result<(), Error> {
+/// OpenSSL's `prov_config_test` skips the path check unless it finds
+/// `test/p_test.so`, even on systems with a different module extension.
+fn name_test_provider(tree: &Path, host: Host) -> Result<(), Error> {
+    let module = match host {
+        Host::Linux => return Ok(()),
+        Host::Windows => "p_test.dll",
+        Host::Macos => "p_test.dylib",
+    };
     let folder = tree.join("test");
     let copy = folder.join("p_test.so");
-    std::fs::copy(folder.join("p_test.dll"), &copy)
+    std::fs::copy(folder.join(module), &copy)
         .map(drop)
         .map_err(|error| Error::io(copy.display(), &error))
 }
@@ -215,6 +214,41 @@ fn recipe_environment(cx: &Context, tree: &Path) -> Result<crate::command::Envir
     Ok(env)
 }
 
+// OpenSSL 3.5.9 skips both comparisons on macOS without `_POSIX_C_SOURCE`.
+// Force make to recompile localetest.c with Darwin extensions enabled.
+fn macos_locale_command(make: &Path) -> Command {
+    let mut command = Command::new(make);
+    command.args([
+        "-W",
+        "test/localetest.c",
+        "test/localetest",
+        "CPPFLAGS=$(if $(filter test/localetest.c,$<),-D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE)",
+    ]);
+    command
+}
+
+fn rebuild_macos_locale_test(cx: &Context, kind: Component, tree: &Path) -> Result<(), Error> {
+    let artifact = match kind {
+        Component::Libcrypto => tree.join("libcrypto.a"),
+        Component::Provider => tree.join("providers").join(cx.platform.host.fips_module()),
+    };
+    let before = sha256_file(&artifact)?;
+    run_logged(
+        macos_locale_command(&cx.make),
+        tree,
+        &cx.env,
+        &cx.logs
+            .join(format!("{}-localetest-build.log", kind.name())),
+    )?;
+    if sha256_file(&artifact)? != before {
+        return Err(Error::new(format!(
+            "Rebuilding localetest changed {}",
+            artifact.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Run the OpenSSL test recipes. A recipe fails if any of these conditions hold.
 ///
 /// - It exits with a nonzero status.
@@ -223,10 +257,10 @@ fn recipe_environment(cx: &Context, tree: &Path) -> Result<crate::command::Envir
 /// - Its skips and failed `TODO` tests differ from the reviewed list.
 ///
 /// Record skips even when the run fails. Write `<component>-test-skips.json`
-/// in the reviewed list's format for this host and component.
+/// in the reviewed list's format for this target and component.
 fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<TestReport, Error> {
     let name = kind.name();
-    let expected = expected_skips(cx.platform.host, kind)?;
+    let expected = expected_skips(cx.platform, kind)?;
     // No other recipe matches, so this builds the test programs and runs the
     // shared FIPS setup once. Recipes then skip make and that setup.
     let mut setup = Command::new(&cx.make);
@@ -237,6 +271,9 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
         &cx.env,
         &cx.logs.join(format!("{name}-test-setup.log")),
     )?;
+    if cx.platform.host == Host::Macos {
+        rebuild_macos_locale_test(cx, kind, tree)?;
+    }
     let recipe_dir = tree.join("test/recipes");
     let mut recipes = Vec::new();
     for entry in
@@ -262,20 +299,21 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
     let env = recipe_environment(cx, tree)?;
     // A missing locale and a successful `localetest` can both produce an empty
     // plan because the checks run inside `setup_tests`. Use the verbose log
-    // to verify that the C library compared strings differently under the
-    // two locales and that OpenSSL passed under both.
+    // to confirm that both comparisons ran.
     let mut locale_env = env.clone();
-    if cx.platform.host == Host::Linux {
+    if cx.platform.host != Host::Windows {
         locale_env.set("HARNESS_VERBOSE", "1");
-        if let Some(dir) = std::env::var_os("KEYMASON_TEST_LOCALE_DIR") {
-            let dir = crate::protection::check_folder_chain(Path::new(&dir), false)?;
-            let path = dir
-                .to_str()
-                .filter(|path| !path.contains(':'))
-                .ok_or_else(|| Error::new("Expected one Unicode locale directory without ':'"))?;
-            crate::protection::check_tree(&dir)?;
-            locale_env.set("LOCPATH", path);
-        }
+    }
+    if cx.platform.host == Host::Linux
+        && let Some(dir) = std::env::var_os("KEYMASON_TEST_LOCALE_DIR")
+    {
+        let dir = crate::protection::check_folder_chain(Path::new(&dir), false)?;
+        let path = dir
+            .to_str()
+            .filter(|path| !path.contains(':'))
+            .ok_or_else(|| Error::new("Expected one Unicode locale directory without ':'"))?;
+        crate::protection::check_tree(&dir)?;
+        locale_env.set("LOCPATH", path);
     }
     let library = tree.join("util/perl");
     let queue = Mutex::new(recipes.iter());
@@ -304,7 +342,9 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
                         &env
                     };
                     let outcome = match spawn_logged(command, tree, recipe_env, &log) {
-                        Ok(status) if status.success() => recipe_result(recipe, &log, listed),
+                        Ok(status) if status.success() => {
+                            recipe_result(recipe, &log, listed, cx.platform.host)
+                        }
                         Ok(status) => Err(format!("exited with {status}")),
                         Err(error) => {
                             errors
@@ -341,11 +381,7 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
     let mut observed = observed
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
-    for entry in &mut observed {
-        entry.platforms = Some(vec![cx.platform.host.name().to_owned()]);
-        entry.builds = Some(vec![name.to_owned()]);
-    }
-    observed.sort();
+    prepare_skip_report(&mut observed, cx.platform, kind);
     let skips_file = cx.logs.join(format!("{name}-test-skips.json"));
     write_new(&skips_file, render(&observed)?.as_bytes())?;
     let mut failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -363,6 +399,15 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
     })
 }
 
+fn prepare_skip_report(entries: &mut [Entry], platform: Platform, kind: Component) {
+    for entry in entries.iter_mut() {
+        entry.platforms = Some(vec![platform.host.name().to_owned()]);
+        entry.target = Some(platform.target.to_owned());
+        entry.builds = Some(vec![kind.name().to_owned()]);
+    }
+    entries.sort();
+}
+
 /// An unexpected skip can hide a missing prerequisite. Fail the recipe for any
 /// skip outside the reviewed list.
 ///
@@ -375,15 +420,15 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
 ///   test suites
 /// - a check that depends on the FIPS provider version, or on which
 ///   algorithms are on
-/// - a tool that Windows lacks: `fork`, `openssl rehash` and `AF_ALG`
+/// - a platform restriction such as Linux's `AF_ALG` interface or the
+///   x86 instructions required by OpenSSL's `speed -mb` cipher
 /// - a set of fuzz inputs that the release archive leaves out
 /// - a test meant for continuous integration
 /// - a test for another system
 /// - a host setting: a Greek system locale, or the OpenSSL registry keys
 ///
-/// Match the recipe, reason and exact skip count. By default each entry covers
-/// both builds on Linux and Windows. Use `builds` and `platforms` to narrow
-/// the match. macOS requires an explicit `macos` entry.
+/// Match the recipe, reason and exact skip count. Use `platforms`, `target`
+/// and `builds` to restrict an exception to the builds that need it.
 ///
 /// Use `within` to distinguish identical reasons in different subtests.
 /// `expected_stderr` requires matching diagnostic lines.
@@ -406,17 +451,9 @@ fn render(entries: &[Entry]) -> Result<String, Error> {
     Ok(format!("[\n{}\n]\n", lines.join(",\n")))
 }
 
-/// Whether `listed`, the hosts or builds of an entry, holds `name`. An entry
-/// that lists none applies to each of `default`. Each name must be one of
-/// `known`.
-fn applies(
-    listed: Option<&[String]>,
-    name: &str,
-    default: &[&str],
-    known: &[&str],
-) -> Result<bool, String> {
+fn applies(listed: Option<&[String]>, name: &str, known: &[&str]) -> Result<bool, String> {
     let Some(listed) = listed else {
-        return Ok(default.contains(&name));
+        return Ok(true);
     };
     if listed.is_empty() || listed.iter().any(|item| !known.contains(&item.as_str())) {
         return Err(format!("expected some of {known:?}, found {listed:?}"));
@@ -424,9 +461,11 @@ fn applies(
     Ok(listed.iter().any(|item| item == name))
 }
 
-/// The reviewed skips for `kind` on `host`, by recipe.
-fn expected_skips(host: Host, kind: Component) -> Result<BTreeMap<String, Vec<Entry>>, Error> {
-    skips_for(TEST_SKIPS, host, kind)
+fn expected_skips(
+    platform: Platform,
+    kind: Component,
+) -> Result<BTreeMap<String, Vec<Entry>>, Error> {
+    skips_for(TEST_SKIPS, platform, kind)
         .map_err(|error| Error::new(format!("Invalid openssl-test-skips.json: {error}")))
 }
 
@@ -435,12 +474,12 @@ fn expected_skips(host: Host, kind: Component) -> Result<BTreeMap<String, Vec<En
 /// would count a skip twice.
 fn skips_for(
     text: &str,
-    host: Host,
+    platform: Platform,
     kind: Component,
 ) -> Result<BTreeMap<String, Vec<Entry>>, String> {
     let entries: Vec<Entry> = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let hosts = [Host::Linux, Host::Windows, Host::Macos].map(Host::name);
-    let default_hosts = [Host::Linux, Host::Windows].map(Host::name);
+    let hosts = [Host::Linux, Host::Windows, Host::Macos];
+    let names = hosts.map(Host::name);
     let builds = [Component::Libcrypto, Component::Provider].map(Component::name);
     let mut recipes: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     for entry in entries {
@@ -448,23 +487,29 @@ fn skips_for(
         if entry.count == 0 {
             return Err(context("the count is 0".to_owned()));
         }
-        let on_host = applies(
-            entry.platforms.as_deref(),
-            host.name(),
-            &default_hosts,
-            &hosts,
-        )
-        .map_err(context)?;
-        let in_build =
-            applies(entry.builds.as_deref(), kind.name(), &builds, &builds).map_err(context)?;
-        if !(on_host && in_build) {
+        let on_host =
+            applies(entry.platforms.as_deref(), platform.host.name(), &names).map_err(context)?;
+        let in_build = applies(entry.builds.as_deref(), kind.name(), &builds).map_err(context)?;
+        if let Some(target) = &entry.target {
+            if !hosts.iter().any(|&host| {
+                [false, true]
+                    .iter()
+                    .any(|&arm| Platform::new(host, arm).target == target)
+            }) {
+                return Err(context(format!("unknown OpenSSL target {target}")));
+            }
+            if target != platform.target {
+                continue;
+            }
+        }
+        if !on_host || !in_build {
             continue;
         }
         let listed = recipes.entry(entry.recipe.clone()).or_default();
         if listed.iter().any(|other| other.key() == entry.key()) {
             return Err(context(format!(
                 "listed twice for {} {}",
-                host.name(),
+                platform.host.name(),
                 kind.name()
             )));
         }
@@ -477,7 +522,12 @@ fn skips_for(
 /// error with the expected skips.
 type RecipeOutcome = (Vec<Entry>, Result<(), String>);
 
-fn recipe_result(recipe: &str, log: &Path, expected: &[Entry]) -> Result<RecipeOutcome, String> {
+fn recipe_result(
+    recipe: &str,
+    log: &Path,
+    expected: &[Entry],
+    host: Host,
+) -> Result<RecipeOutcome, String> {
     let read = |path: &Path| {
         std::fs::read(path)
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
@@ -487,38 +537,207 @@ fn recipe_result(recipe: &str, log: &Path, expected: &[Entry]) -> Result<RecipeO
     let errors = read(&log.with_extension("stderr.log"))?;
     Ok((
         observed(recipe, &output, expected),
-        check_recipe(&output, &errors, expected),
+        check_output(host, recipe, &output, &errors, expected),
     ))
+}
+
+fn check_output(
+    host: Host,
+    recipe: &str,
+    output: &str,
+    errors: &str,
+    expected: &[Entry],
+) -> Result<(), String> {
+    check_recipe(output, errors, expected)?;
+    if host != Host::Macos || recipe != "02-test_localetest.t" {
+        return Ok(());
+    }
+
+    // OpenSSL reports a comparison only after `setlocale` succeeds. The test
+    // checks OpenSSL's result regardless of how Darwin compares the strings.
+    let mut comparisons = errors.lines().filter_map(|line| {
+        line.trim_end()
+            .split_once("# Case-insensitive comparison via strcasecmp in current locale ")
+            .map(|(_, result)| result)
+    });
+    if comparisons.next() == Some("succeeded")
+        && matches!(comparisons.next(), Some("succeeded" | "failed"))
+        && comparisons.next().is_none()
+    {
+        Ok(())
+    } else {
+        Err("Expected localetest comparisons in C and tr_TR.UTF-8".to_owned())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Component, Entry, Host, TEST_SKIPS, check_recipe, render, skips_for};
+    use super::{Component, Entry, Host, Platform, TEST_SKIPS, check_recipe, render, skips_for};
+
+    const LINUX: Platform = Platform::new(Host::Linux, false);
+    const WINDOWS: Platform = Platform::new(Host::Windows, false);
+    const APPLE_SILICON: Platform = Platform::new(Host::Macos, true);
+    const INTEL_MAC: Platform = Platform::new(Host::Macos, false);
 
     #[test]
-    fn linux_locale_plans_require_both_comparisons() {
+    fn macos_must_run_the_provider_path_test() {
+        let tree = crate::test_utils::test_directory();
+        let test = tree.path().join("test");
+        std::fs::create_dir(&test).unwrap();
+        assert!(super::name_test_provider(tree.path(), Host::Macos).is_err());
+        std::fs::write(test.join("p_test.dylib"), b"provider").unwrap();
+        super::name_test_provider(tree.path(), Host::Macos).unwrap();
+        assert_eq!(std::fs::read(test.join("p_test.so")).unwrap(), b"provider");
+        for component in [Component::Libcrypto, Component::Provider] {
+            let expected = super::expected_skips(APPLE_SILICON, component).unwrap();
+            assert!(!expected.contains_key("30-test_prov_config.t"));
+        }
+    }
+
+    #[test]
+    fn apple_silicon_requires_the_exact_multiblock_skips_in_each_context() {
+        let cases = concat!(
+            "    ok 66 - test_aes_cbc_hmac_sha_short_multiblock_aad # skipped\n",
+            "    ok 67 - test_aes_cbc_hmac_sha_large_multiblock_aad # skipped\n",
+        );
+        for component in [Component::Libcrypto, Component::Provider] {
+            let expected = super::expected_skips(APPLE_SILICON, component).unwrap();
+            let evp = &expected["30-test_evp_extra.t"];
+            let common = "    ok - shared case # skipped\n".repeat(103);
+            let (last, config) = match component {
+                Component::Libcrypto => (2, ""),
+                Component::Provider => (
+                    3,
+                    "ok 2 - running evp_extra_test to test evp properties set in config\n",
+                ),
+            };
+            let output = format!(
+                "1..{last}\n{common}{cases}ok 1 - running evp_extra_test\n\
+                 {config}{cases}ok {last} - running evp_extra_test with a non-default library context\n"
+            );
+            check_recipe(&output, "", evp).unwrap();
+            let other = output.replacen("short_multiblock_aad", "other", 1);
+            assert!(check_recipe(&other, "", evp).is_err());
+            let intel = super::expected_skips(INTEL_MAC, component).unwrap();
+            assert_eq!(intel["30-test_evp_extra.t"].len(), 1);
+            assert_eq!(intel["30-test_evp_extra.t"][0].count, 103);
+        }
+    }
+
+    #[test]
+    fn macos_accepts_only_the_upstream_reasons_for_skipping_entire_recipes() {
+        for component in [Component::Libcrypto, Component::Provider] {
+            let expected = super::expected_skips(APPLE_SILICON, component).unwrap();
+            for (recipe, reason) in [
+                ("01-test_symbol_presence.t", "Test is disabled on MacOS"),
+                ("30-test_afalg.t", "test_afalg not supported for this build"),
+                (
+                    "90-test_memleak.t",
+                    "MacOS currently doesn't support leak sanitizer",
+                ),
+            ] {
+                let listed = &expected[recipe];
+                check_recipe(&format!("1..0 # skip {reason}\n"), "", listed).unwrap();
+                assert!(check_recipe("1..0 # skip missing tool\n", "", listed).is_err());
+                assert!(check_recipe("1..1\nnot ok 1\n", "", listed).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_skip_reports_keep_the_observed_target_and_component() {
+        let recipe = "20-test_speed.t";
+        let expected = super::expected_skips(APPLE_SILICON, Component::Provider).unwrap();
+        let output = "1..4\nok 1 # skip unexpected\nok 2\nok 3\n\
+                      ok 4 # skip Multiblock is not supported by this OpenSSL build\n";
+        let mut skips = super::observed(recipe, output, &expected[recipe]);
+        super::prepare_skip_report(&mut skips, APPLE_SILICON, Component::Provider);
+        let report = render(&skips).unwrap();
+        let matching = skips_for(&report, APPLE_SILICON, Component::Provider).unwrap();
+        assert_eq!(matching[recipe].len(), 2);
+        check_recipe(output, "", &matching[recipe]).unwrap();
+        assert!(
+            skips_for(&report, INTEL_MAC, Component::Provider)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            skips_for(&report, APPLE_SILICON, Component::Libcrypto)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_macos_speed_test_only_skips_multiblock_on_apple_silicon() {
+        let mut results = ["ok"; 15];
+        results[3] = "ok 4 # skip Multiblock is not supported by this OpenSSL build";
+        results[14] = "ok 15 # skip Mlock option is not supported by this OpenSSL build";
+        let speed = format!("1..15\n{}", results.join("\n"));
+        for component in [Component::Libcrypto, Component::Provider] {
+            let expected = super::expected_skips(APPLE_SILICON, component).unwrap();
+            let intel = super::expected_skips(INTEL_MAC, component).unwrap();
+            check_recipe(&speed, "", &expected["20-test_speed.t"]).unwrap();
+            assert!(check_recipe(&speed, "", &intel["20-test_speed.t"]).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn macos_locale_flags_apply_only_to_the_test_source() {
+        let tree = crate::test_utils::test_directory();
+        let test = tree.path().join("test");
+        std::fs::create_dir(&test).unwrap();
+        std::fs::write(test.join("localetest.c"), b"").unwrap();
+        std::fs::write(test.join("localetest.o"), b"").unwrap();
+        let makefile = concat!(
+            "BIN_CPPFLAGS = $(CPPFLAGS)\n",
+            "test/localetest: test/localetest.o libcrypto.a\n",
+            "\t@echo link $(BIN_CPPFLAGS)\n",
+            "test/localetest.o: test/localetest.c\n",
+            "\t@echo test $(BIN_CPPFLAGS)\n",
+            "libcrypto.a: crypto/o_str.c\n",
+            "\t@echo library $(CPPFLAGS)\n",
+            "crypto/o_str.c:\n",
+        );
+        std::fs::write(tree.path().join("Makefile"), makefile).unwrap();
+        let env = crate::command::Environment::allowlisted().unwrap();
+        let mut command = super::macos_locale_command(&env.find_tool("make").unwrap());
+        env.apply(&mut command);
+        let output = command.current_dir(tree.path()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "test -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE\nlibrary\nlink\n"
+        );
+    }
+
+    #[test]
+    fn both_locales_must_load_even_when_the_comparisons_agree_on_macos() {
         let output = "1..3\nok 1\n    1..0 # Skipped: ../../test/localetest\n\
                       ok 2 - running localetest\n    1..0 # Skipped: ../../test/localetest\n\
                       ok 3 - running localetest with Turkish locale\n";
         let note = "# Case-insensitive comparison via strcasecmp in current locale";
         let proof = format!("{note} succeeded\n{note} failed\n");
+        let same = format!("{note} succeeded\n{note} succeeded\n");
+        let missing = format!("{note} succeeded\n# Cannot set the locale necessary for test\n");
+        let disabled =
+            "    # SKIP:  @ test/localetest.c:131\n    # Locale support not available\n".repeat(2);
+        let moved = output.replace("with Turkish locale", "again");
+        let recipe = "02-test_localetest.t";
         for component in [Component::Libcrypto, Component::Provider] {
-            let expected = super::expected_skips(Host::Linux, component).unwrap();
-            let check = |output: &str, errors: &str| {
-                check_recipe(output, errors, &expected["02-test_localetest.t"])
-            };
-            check(output, &proof).unwrap();
-            assert!(check(output, &format!("{note} succeeded\n{note} succeeded\n")).is_err());
-            assert!(
-                check(
-                    output,
-                    &format!("{note} succeeded\n# Cannot set the locale")
-                )
-                .is_err()
-            );
-            assert!(check(output, &format!("{note} failed\n")).is_err());
-            let moved = output.replace("with Turkish locale", "again");
-            assert!(check(&moved, &proof).is_err());
+            for platform in [LINUX, APPLE_SILICON, INTEL_MAC] {
+                let expected = super::expected_skips(platform, component).unwrap();
+                let check = |output: &str, errors: &str| {
+                    super::check_output(platform.host, recipe, output, errors, &expected[recipe])
+                };
+                check(output, &proof).unwrap();
+                assert_eq!(check(output, &same).is_ok(), platform.host == Host::Macos);
+                assert!(check(output, &missing).is_err());
+                assert!(check(output, &disabled).is_err());
+                assert!(check(output, &format!("{note} failed\n")).is_err());
+                assert!(check(&moved, &proof).is_err());
+            }
         }
     }
 
@@ -527,10 +746,9 @@ mod tests {
         let entries: Vec<Entry> = serde_json::from_str(TEST_SKIPS).unwrap();
         assert_eq!(render(&entries).unwrap(), TEST_SKIPS);
         for kind in [Component::Libcrypto, Component::Provider] {
-            for host in [Host::Linux, Host::Windows] {
-                assert!(!skips_for(TEST_SKIPS, host, kind).unwrap().is_empty());
+            for platform in [LINUX, WINDOWS, APPLE_SILICON, INTEL_MAC] {
+                assert!(!skips_for(TEST_SKIPS, platform, kind).unwrap().is_empty());
             }
-            assert!(skips_for(TEST_SKIPS, Host::Macos, kind).unwrap().is_empty());
         }
     }
 
@@ -548,16 +766,19 @@ mod tests {
                 .map(|entry| entry.reason)
                 .collect()
         };
-        assert_eq!(reasons(Host::Linux, Component::Libcrypto), ["all"]);
+        assert_eq!(reasons(LINUX, Component::Libcrypto), ["all"]);
         assert_eq!(
-            reasons(Host::Windows, Component::Provider),
+            reasons(WINDOWS, Component::Provider),
             ["all", "windows", "provider"]
         );
-        assert_eq!(reasons(Host::Macos, Component::Provider), ["mac"]);
-        let windows = skips_for(text, Host::Windows, Component::Libcrypto).unwrap();
+        assert_eq!(
+            reasons(APPLE_SILICON, Component::Provider),
+            ["all", "provider", "mac"]
+        );
+        let windows = skips_for(text, WINDOWS, Component::Libcrypto).unwrap();
         let only_all = "ok 1 # skip all\n1..1\n";
         assert!(check_recipe(only_all, "", &windows["a"]).is_err());
-        let linux = skips_for(text, Host::Linux, Component::Libcrypto).unwrap();
+        let linux = skips_for(text, LINUX, Component::Libcrypto).unwrap();
         check_recipe(only_all, "", &linux["a"]).unwrap();
     }
 
@@ -567,12 +788,13 @@ mod tests {
             r#"[{"recipe": "a", "reason": "r", "count": 0}]"#,
             r#"[{"recipe": "a", "reason": "r", "count": 1, "platforms": ["linux", "bsd"]}]"#,
             r#"[{"recipe": "a", "reason": "r", "count": 1, "builds": []}]"#,
+            r#"[{"recipe": "a", "reason": "r", "count": 1, "target": "unknown"}]"#,
             r#"[{"recipe": "a", "reason": "r", "count": 1, "tests": ["1"]}]"#,
             r#"[{"recipe": "a", "reason": "r", "count": 1},
                 {"recipe": "a", "reason": "r", "count": 2, "platforms": ["linux"]}]"#,
         ] {
             assert!(
-                skips_for(text, Host::Linux, Component::Libcrypto).is_err(),
+                skips_for(text, LINUX, Component::Libcrypto).is_err(),
                 "{text}"
             );
         }
@@ -580,7 +802,7 @@ mod tests {
             {"recipe": "a", "reason": "r", "count": 1, "within": ["1 - x"]},
             {"recipe": "a", "reason": "r", "count": 2, "platforms": ["windows"]}]"#;
         assert_eq!(
-            skips_for(distinct, Host::Linux, Component::Libcrypto).unwrap()["a"].len(),
+            skips_for(distinct, LINUX, Component::Libcrypto).unwrap()["a"].len(),
             2
         );
     }
