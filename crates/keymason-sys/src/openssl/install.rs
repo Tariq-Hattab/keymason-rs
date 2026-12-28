@@ -160,6 +160,25 @@ pub(super) fn install_component(
     )
 }
 
+// Section 11.1 of the provider's Security Policy calls for `openssl version -v`.
+// The executable can load a different libcrypto at runtime.
+fn verify_version(output: &str) -> Result<(), Error> {
+    let versions = output
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|line| line.split_once(" (Library: "));
+    if let Some((program, library)) = versions
+        && program == library
+        && program.starts_with(&format!("OpenSSL {} ", crate::OPENSSL_VERSION))
+    {
+        return Ok(());
+    }
+    Err(Error::new(format!(
+        "Expected OpenSSL {} for both the executable and libcrypto, got {output:?}",
+        crate::OPENSSL_VERSION
+    )))
+}
+
 /// Writes `ssl/openssl.cnf`, runs `fipsinstall -pedantic`, checks the
 /// result and verifies it with `fipsinstall -verify`.
 pub(super) fn finalize(cx: &Context, provider_tree: &Path) -> Result<(), Error> {
@@ -188,6 +207,12 @@ pub(super) fn finalize(cx: &Context, provider_tree: &Path) -> Result<(), Error> 
     // The provider tree's `openssl` program loads the shared libcrypto beside it.
     env.prepend_path(host.library_path_variable(), provider_tree)?;
     let executable = provider_tree.join("apps").join(host.executable("openssl"));
+    let mut version = Command::new(&executable);
+    version.args(["version", "-v"]);
+    let log = cx.logs.join("openssl-version.log");
+    run_logged(version, &cx.build, &env, &log)?;
+    let output = std::fs::read_to_string(&log).map_err(|error| Error::io(log.display(), &error))?;
+    verify_version(&output)?;
     let fipsinstall = |extra: &[&Path], log: &str| -> Result<(), Error> {
         let mut command = Command::new(&executable);
         command
@@ -382,6 +407,20 @@ mod tests {
     use crate::protection::{check_tree, create_private_directory, protect};
     use crate::test_utils::{fips_config, open_to_everyone};
     use crate::tools::{Tools, VersionOutput};
+
+    #[test]
+    fn check_the_executable_and_loaded_libcrypto_before_fipsinstall() {
+        let pinned = format!("OpenSSL {} 29 Sep 2026", crate::OPENSSL_VERSION);
+        let other = "OpenSSL 3.5.90 29 Sep 2026";
+        let check = |program: &str, library: &str| {
+            super::verify_version(&format!("{program} (Library: {library})\r\n"))
+        };
+        check(&pinned, &pinned).unwrap();
+        assert!(check(&pinned, other).is_err());
+        assert!(check(other, &pinned).is_err());
+        assert!(check(other, other).is_err());
+        assert!(super::verify_version(&pinned).is_err());
+    }
 
     fn context(parent: &Path) -> Context {
         let build = parent.join("build");

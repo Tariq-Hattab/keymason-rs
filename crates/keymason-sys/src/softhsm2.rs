@@ -211,7 +211,10 @@ mod tests {
     fn cmake_finds_programs_only_on_the_build_path() {
         use std::os::unix::fs::PermissionsExt;
 
-        let env = crate::command::Environment::allowlisted().unwrap();
+        let mut env = crate::command::Environment::allowlisted().unwrap();
+        if cfg!(target_os = "macos") {
+            env.keep_safe_path().unwrap();
+        }
         let cmake = env
             .find_tool("cmake")
             .expect("This test needs CMake on PATH");
@@ -228,6 +231,9 @@ mod tests {
             project.join("CMakeLists.txt"),
             "cmake_minimum_required(VERSION 3.16)\n\
              project(probe NONE)\n\
+             if(APPLE)\n\
+               enable_language(C CXX)\n\
+             endif()\n\
              find_program(KEYMASON_PROBE keymason-probe)\n\
              message(STATUS \"probe: ${KEYMASON_PROBE}\")\n",
         )
@@ -244,7 +250,11 @@ mod tests {
         env.apply(&mut configure);
         let output = configure.output().unwrap();
         let printed = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{printed}");
+        assert!(
+            output.status.success(),
+            "{printed}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(
             printed.contains("probe: KEYMASON_PROBE-NOTFOUND"),
             "{printed}"

@@ -11,7 +11,7 @@ use super::Context;
 use super::tap::{Entry, check_recipe, observed};
 use crate::Error;
 use crate::command::{run_logged, spawn_logged};
-use crate::files::write_new;
+use crate::files::{sha256_file, write_new};
 use crate::platform::{Host, Platform};
 use crate::protection::create_private_directory;
 use crate::sources::{
@@ -214,6 +214,41 @@ fn recipe_environment(cx: &Context, tree: &Path) -> Result<crate::command::Envir
     Ok(env)
 }
 
+// OpenSSL 3.5.9 skips both comparisons on macOS without `_POSIX_C_SOURCE`.
+// Force make to recompile localetest.c with Darwin extensions enabled.
+fn macos_locale_command(make: &Path) -> Command {
+    let mut command = Command::new(make);
+    command.args([
+        "-W",
+        "test/localetest.c",
+        "test/localetest",
+        "CPPFLAGS=$(if $(filter test/localetest.c,$<),-D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE)",
+    ]);
+    command
+}
+
+fn rebuild_macos_locale_test(cx: &Context, kind: Component, tree: &Path) -> Result<(), Error> {
+    let artifact = match kind {
+        Component::Libcrypto => tree.join("libcrypto.a"),
+        Component::Provider => tree.join("providers").join(cx.platform.host.fips_module()),
+    };
+    let before = sha256_file(&artifact)?;
+    run_logged(
+        macos_locale_command(&cx.make),
+        tree,
+        &cx.env,
+        &cx.logs
+            .join(format!("{}-localetest-build.log", kind.name())),
+    )?;
+    if sha256_file(&artifact)? != before {
+        return Err(Error::new(format!(
+            "Rebuilding localetest changed {}",
+            artifact.display()
+        )));
+    }
+    Ok(())
+}
+
 /// Run the OpenSSL test recipes. A recipe fails if any of these conditions hold.
 ///
 /// - It exits with a nonzero status.
@@ -236,6 +271,9 @@ fn run_component_tests(cx: &Context, kind: Component, tree: &Path) -> Result<Tes
         &cx.env,
         &cx.logs.join(format!("{name}-test-setup.log")),
     )?;
+    if cx.platform.host == Host::Macos {
+        rebuild_macos_locale_test(cx, kind, tree)?;
+    }
     let recipe_dir = tree.join("test/recipes");
     let mut recipes = Vec::new();
     for entry in
@@ -644,6 +682,36 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn macos_locale_flags_apply_only_to_the_test_source() {
+        let tree = crate::test_utils::test_directory();
+        let test = tree.path().join("test");
+        std::fs::create_dir(&test).unwrap();
+        std::fs::write(test.join("localetest.c"), b"").unwrap();
+        std::fs::write(test.join("localetest.o"), b"").unwrap();
+        let makefile = concat!(
+            "BIN_CPPFLAGS = $(CPPFLAGS)\n",
+            "test/localetest: test/localetest.o libcrypto.a\n",
+            "\t@echo link $(BIN_CPPFLAGS)\n",
+            "test/localetest.o: test/localetest.c\n",
+            "\t@echo test $(BIN_CPPFLAGS)\n",
+            "libcrypto.a: crypto/o_str.c\n",
+            "\t@echo library $(CPPFLAGS)\n",
+            "crypto/o_str.c:\n",
+        );
+        std::fs::write(tree.path().join("Makefile"), makefile).unwrap();
+        let env = crate::command::Environment::allowlisted().unwrap();
+        let mut command = super::macos_locale_command(&env.find_tool("make").unwrap());
+        env.apply(&mut command);
+        let output = command.current_dir(tree.path()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "test -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE\nlibrary\nlink\n"
+        );
+    }
+
     #[test]
     fn both_locales_must_load_even_when_the_comparisons_agree_on_macos() {
         let output = "1..3\nok 1\n    1..0 # Skipped: ../../test/localetest\n\
@@ -653,6 +721,8 @@ mod tests {
         let proof = format!("{note} succeeded\n{note} failed\n");
         let same = format!("{note} succeeded\n{note} succeeded\n");
         let missing = format!("{note} succeeded\n# Cannot set the locale necessary for test\n");
+        let disabled =
+            "    # SKIP:  @ test/localetest.c:131\n    # Locale support not available\n".repeat(2);
         let moved = output.replace("with Turkish locale", "again");
         let recipe = "02-test_localetest.t";
         for component in [Component::Libcrypto, Component::Provider] {
@@ -664,6 +734,7 @@ mod tests {
                 check(output, &proof).unwrap();
                 assert_eq!(check(output, &same).is_ok(), platform.host == Host::Macos);
                 assert!(check(output, &missing).is_err());
+                assert!(check(output, &disabled).is_err());
                 assert!(check(output, &format!("{note} failed\n")).is_err());
                 assert!(check(&moved, &proof).is_err());
             }
