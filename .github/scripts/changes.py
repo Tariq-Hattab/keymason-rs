@@ -142,10 +142,9 @@ def plan(paths, release="", metadata=()):
             windows.update({STORE, "keymason-cloud"})
         elif path == "scripts/ci/macos-test-requirements.txt":
             macos.update({STORE, "keymason-cloud"})
-        elif path in {
-            ".github/workflows/macos.yml",
-            ".github/actions/macos/action.yml",
-        }:
+        elif path == ".github/workflows/macos.yml" or path.startswith(
+            ".github/actions/macos/"
+        ):
             macos.update(graph)
         elif path in {
             ".github/workflows/windows.yml",

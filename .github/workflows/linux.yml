@@ -13,8 +13,11 @@ permissions:
 jobs:
   linux:
     name: >-
-      ${{ matrix.task == 'check' && matrix.rust == 'stable' &&
-      'Check, docs and Clippy' || matrix.task }} (${{ matrix.rust }})
+      ${{ matrix.task == 'check' && matrix.rust == 'stable' && 'Check, docs and Clippy' ||
+      matrix.task == 'check' && 'Check and docs' ||
+      matrix.task == 'test' && 'Rust tests' ||
+      matrix.task == 'cloud' && 'Cloud key tests' ||
+      matrix.task == 'packages' && 'Verify Cargo packages' || matrix.task }} (${{ matrix.rust }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

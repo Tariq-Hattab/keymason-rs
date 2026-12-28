@@ -15,12 +15,45 @@ runs:
       run: |
         echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
         rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
-        perl -MIPC::Cmd -MLocale::Maketext::Simple -e 1
         {
           echo "CARGO_TARGET_DIR=$HOME/keymason-target"
           echo "KEYMASON_SYS_DIR=$HOME/keymason-target/tmp/fips-install"
           echo "KEYMASON_TEST_DIRECTORY=$HOME/keymason-tests"
         } >> "$GITHUB_ENV"
+    - name: Prepare a private tool directory
+      shell: bash
+      run: |
+        umask 077
+        tools="$HOME/keymason-tools"
+        mkdir "$tools"
+        # The runner's uux belongs to a different user, so keymason-sys drops /usr/bin.
+        programs=(
+          perl make cc c++ clang clang++ gcc ar ranlib nm ld strip
+          xcrun xcode-select sw_vers uname env which arch
+          awk basename cmp cut diff dirname expr file find grep head install
+          mktemp patch printf readlink sed sort tail tee touch tr uniq wc xargs
+        )
+        for program in "${programs[@]}"; do
+          path="/usr/bin/$program"
+          if [[ ! -x "$path" ]]; then
+            path="/bin/$program"
+          fi
+          if [[ ! -x "$path" ]]; then
+            echo "Missing $program in /usr/bin and /bin" >&2
+            exit 1
+          fi
+          ln -s "$path" "$tools/$program"
+        done
+        "$tools/perl" -MIPC::Cmd -MLocale::Maketext::Simple -e 1
+        python3 -m pip install \
+          --disable-pip-version-check \
+          --only-binary :all: \
+          --no-deps \
+          --require-hashes \
+          --target "$tools/packages" \
+          -r "$GITHUB_ACTION_PATH/requirements.txt"
+        ln -s "$tools/packages/cmake/data/bin/cmake" "$tools/cmake"
+        "$tools/cmake" --version
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
@@ -33,7 +66,7 @@ runs:
         key: >-
           ${{ format('openssl-softhsm2-{0}-{1}-{2}-{3}', runner.os, runner.arch,
           steps.image.outputs.version,
-          hashFiles('.github/actions/macos/action.yml', 'Cargo.toml', 'Cargo.lock',
+          hashFiles('.github/actions/macos/**', 'Cargo.toml', 'Cargo.lock',
           'crates/keymason-sys/Cargo.toml',
           'crates/keymason-sys/build.rs', 'crates/keymason-sys/src/**',
           'crates/keymason-sys/packaging/**', 'crates/keymason-sys/third_party/**',
@@ -44,6 +77,7 @@ runs:
         RUN_TESTS: ${{ inputs.test }}
       run: |
         umask 077
+        export PATH="$HOME/keymason-tools:$PATH"
         if [[ "$RUN_TESTS" == true ]]; then
           cargo test --locked --release -p keymason-sys
         else

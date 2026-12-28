@@ -64,7 +64,13 @@ jobs:
         run: python3 -B -m unittest discover -s .github/scripts
 
   lint:
-    name: ${{ matrix.tool == 'rust' && 'rustfmt' || format('Lint ({0})', matrix.tool) }}
+    name: >-
+      ${{ matrix.tool == 'rust' && 'rustfmt' ||
+      matrix.tool == 'python' && 'Ruff' ||
+      matrix.tool == 'shell' && 'shfmt and ShellCheck' ||
+      matrix.tool == 'actions' && 'actionlint' ||
+      matrix.tool == 'reuse' && 'REUSE licenses' ||
+      matrix.tool == 'typos' && 'Typos' || matrix.tool }}
     needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -124,17 +130,20 @@ jobs:
         run: python3 -B .github/scripts/checks.py quality "$TOOL"
 
   prose:
+    name: Documentation
     needs: changes
     uses: ./.github/workflows/prose.yml
     with:
       plan: ${{ needs.changes.outputs.plan }}
 
   advisories:
+    name: Dependency advisories
     needs: changes
     if: fromJSON(needs.changes.outputs.plan).audit
     uses: ./.github/workflows/advisories.yml
 
   windows:
+    name: Windows
     needs: [changes, lint]
     if: >-
       fromJSON(needs.changes.outputs.plan).windows[0] ||
@@ -144,6 +153,7 @@ jobs:
       plan: ${{ needs.changes.outputs.plan }}
 
   macos:
+    name: macOS
     needs: [changes, lint]
     if: fromJSON(needs.changes.outputs.plan).macos[0]
     uses: ./.github/workflows/macos.yml
@@ -179,7 +189,7 @@ jobs:
         run: cargo test --locked --release -p keymason --lib -- documentation_builds_cannot_initialize
 
   linux_libraries:
-    name: OpenSSL and SoftHSM2
+    name: Linux / OpenSSL and SoftHSM2
     needs: [changes, lint]
     if: fromJSON(needs.changes.outputs.plan).warm_openssl
     runs-on: ubuntu-24.04
@@ -196,6 +206,7 @@ jobs:
           test: ${{ fromJSON(needs.changes.outputs.plan).sys }}
 
   linux:
+    name: Linux
     needs: [changes, lint, linux_libraries]
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.lint.result == 'success' &&
@@ -206,6 +217,7 @@ jobs:
       plan: ${{ needs.changes.outputs.plan }}
 
   fuzz:
+    name: Linux fuzzing
     needs: [changes, lint, linux_libraries]
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.lint.result == 'success' &&
@@ -214,6 +226,7 @@ jobs:
     uses: ./.github/workflows/fuzz.yml
 
   release:
+    name: GitHub release
     needs: [changes, lint, prose, advisories, windows, macos, hosted, linux_libraries, linux, fuzz]
     if: >-
       ${{ !cancelled() && !failure() &&

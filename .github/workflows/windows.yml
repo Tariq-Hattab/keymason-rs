@@ -49,7 +49,7 @@ jobs:
           test: ${{ contains(fromJSON(inputs.plan).windows, 'keymason-sys') }}
 
   windows:
-    name: ${{ matrix.task }}
+    name: ${{ matrix.task == 'clippy' && 'Clippy' || 'Rust tests' }}
     needs: libraries
     strategy:
       fail-fast: false

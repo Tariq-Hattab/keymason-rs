@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   vale:
+    name: Vale
     if: fromJSON(inputs.plan).vale
     runs-on: ubuntu-24.04
     env:
@@ -36,6 +37,7 @@ jobs:
           README.md CHANGELOG.md AGENTS.md .github/CONTRIBUTING.md docs crates
 
   spellcheck:
+    name: cargo-spellcheck
     if: fromJSON(inputs.plan).spellcheck
     runs-on: ubuntu-24.04
     steps:

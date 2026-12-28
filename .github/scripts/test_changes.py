@@ -163,7 +163,11 @@ serde = "1"
         jobs = plan({"scripts/ci/macos-test-requirements.txt"})
         self.assertEqual(set(jobs["macos"]), {STORE, "keymason-cloud"})
         self.assertFalse(jobs["linux"] or jobs["windows"] or jobs["fuzz"])
-        for path in (".github/workflows/macos.yml", ".github/actions/macos/action.yml"):
+        for path in (
+            ".github/workflows/macos.yml",
+            ".github/actions/macos/action.yml",
+            ".github/actions/macos/requirements.txt",
+        ):
             jobs = plan({path})
             self.assertEqual(jobs["macos"], sorted(workspace()[1]))
             self.assertFalse(jobs["linux"] or jobs["windows"] or jobs["fuzz"])

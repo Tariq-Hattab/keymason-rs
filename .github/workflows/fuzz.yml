@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   fuzz:
+    name: Keystore fuzz targets
     runs-on: ubuntu-24.04
     env:
       NIGHTLY: nightly-2026-12-18
