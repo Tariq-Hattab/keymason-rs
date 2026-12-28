@@ -45,17 +45,20 @@ pub(crate) struct Entry {
     pub(super) todo: bool,
     /// The exact number of tests.
     pub(super) count: usize,
-    /// Enclosing subtest labels in order from outermost to innermost. An entry
-    /// without labels counts only results left unmatched for that reason.
+    /// Exact path to a skipped test or to the subtest with an empty plan.
+    /// An entry without a path counts only unmatched results for that reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) within: Option<Vec<String>>,
     /// Required line endings on standard error distinguish the reviewed cause
     /// from other reasons for skipping the same test.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) expected_stderr: Vec<String>,
-    /// The hosts the entry applies to, when not Linux and Windows.
+    /// Restrict a skip to the listed operating systems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) platforms: Option<Vec<String>>,
+    /// Some ciphers require instructions available on only one architecture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) target: Option<String>,
     /// The builds the entry applies to, when not both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) builds: Option<Vec<String>>,
@@ -305,16 +308,16 @@ fn tally<'a>(outcomes: &'a [Outcome], expected: &[Entry]) -> BTreeMap<Key, (usiz
     let mut counts: BTreeMap<Key, (usize, &Outcome)> = BTreeMap::new();
     for outcome in outcomes {
         let todo = outcome.directive == Directive::Todo;
+        let mut path = outcome.within.clone();
+        if outcome.test != "1..0" {
+            path.push(outcome.test.clone());
+        }
         let placed = expected.iter().any(|entry| {
             entry.todo == todo
                 && entry.reason == outcome.reason
-                && entry.within.as_ref() == Some(&outcome.within)
+                && entry.within.as_ref() == Some(&path)
         });
-        let key = (
-            todo,
-            outcome.reason.clone(),
-            placed.then(|| outcome.within.clone()),
-        );
+        let key = (todo, outcome.reason.clone(), placed.then_some(path));
         counts.entry(key).or_insert((0, outcome)).0 += 1;
     }
     counts
@@ -333,6 +336,7 @@ pub(crate) fn observed(recipe: &str, output: &str, expected: &[Entry]) -> Vec<En
             within,
             expected_stderr: Vec::new(),
             platforms: None,
+            target: None,
             builds: None,
         })
         .collect()
