@@ -1,0 +1,297 @@
+--- a/src/lib/P11Attributes.cpp
++++ b/src/lib/P11Attributes.cpp
+@@ -263,6 +263,26 @@
+ 	}
+ 	OSAttribute attr = osobject->getAttribute(type);
+ 
++	// The object file is not authenticated, so the kind it stores may
++	// differ from the kind this attribute holds. Each kind is copied out
++	// with its own size below, so another kind must not reach the copy.
++	bool kindMatches;
++	if (size == sizeof(CK_BBOOL))
++		kindMatches = attr.isBooleanAttribute();
++	else if (size != (CK_ULONG)-1)
++		kindMatches = attr.isUnsignedLongAttribute();
++	else if (attr.isMechanismTypeSetAttribute())
++		kindMatches = type == CKA_ALLOWED_MECHANISMS;
++	else if (attr.isAttributeMapAttribute())
++		kindMatches = type == CKA_WRAP_TEMPLATE || type == CKA_UNWRAP_TEMPLATE;
++	else
++		kindMatches = attr.isByteStringAttribute();
++	if (!kindMatches)
++	{
++		ERROR_MSG("The stored kind of attribute 0x%08lX does not match its type", (unsigned long) type);
++		return CKR_GENERAL_ERROR;
++	}
++
+ 	// Get the actual attribute size.
+ 	CK_ULONG attrSize = size;
+ 	if (size == (CK_ULONG)-1)
+--- a/src/lib/SoftHSM.cpp
++++ b/src/lib/SoftHSM.cpp
+@@ -2329,8 +2329,13 @@
+ 	session->setOpType(SESSION_OP_FIND);
+ 	FindOperation *findOp = FindOperation::create();
+ 
+-	// Check if we are out of memory
+-	if (findOp == NULL_PTR) return CKR_HOST_MEMORY;
++	// Check if we are out of memory. Every failure from here on ends the
++	// search state, so the session stays usable
++	if (findOp == NULL_PTR)
++	{
++		session->resetOp();
++		return CKR_HOST_MEMORY;
++	}
+ 
+ 	std::set<OSObject*> tokenObjects;
+ 	std::set<OSObject*> sessionObjects;
+@@ -2415,11 +2420,12 @@
+ 						ByteString bsAttrValue;
+ 						if (isPrivateObject && attr.getByteStringValue().size() != 0)
+ 						{
++							// The object file is not authenticated: a value that
++							// does not decrypt matches nothing, so the search never
++							// tells whether a changed or planted value had valid
++							// padding
+ 							if (!token->decrypt(attr.getByteStringValue(), bsAttrValue))
+-							{
+-								delete findOp;
+-								return CKR_GENERAL_ERROR;
+-							}
++								break;
+ 						}
+ 						else
+ 							bsAttrValue = attr.getByteStringValue();
+@@ -2455,6 +2461,7 @@
+ 			if (hObject == CK_INVALID_HANDLE)
+ 			{
+ 				delete findOp;
++				session->resetOp();
+ 				return CKR_GENERAL_ERROR;
+ 			}
+ 			handles.insert(hObject);
+--- a/src/lib/object_store/File.cpp
++++ b/src/lib/object_store/File.cpp
+@@ -33,6 +33,7 @@
+ #include "config.h"
+ #include "File.h"
+ #include "log.h"
++#include <exception>
+ #include <string>
+ #include <stdio.h>
+ #include <string.h>
+@@ -60,6 +61,32 @@
+ 	akMechSet
+ };
+ 
++// The largest value or entry count a token file may declare. No object of
++// a token holds more than a few kilobytes, and the bound keeps a file that
++// declares more, such as a sparse one, from being read or copied at all
++static const unsigned long MAX_STORED_BYTES = 1UL << 20;
++
++// Check that a length read from the file is at most what is left of the
++// file and at most MAX_STORED_BYTES. The file is not authenticated, so the
++// length may be any value.
++static bool fitsInFile(FILE* stream, unsigned long len)
++{
++	if (len > MAX_STORED_BYTES) return false;
++
++#ifndef _WIN32
++	struct stat s;
++	if (fstat(fileno(stream), &s) != 0) return false;
++	off_t position = ftello(stream);
++#else
++	struct _stat64 s;
++	if (_fstat64(_fileno(stream), &s) != 0) return false;
++	__int64 position = _ftelli64(stream);
++#endif
++	if (position < 0 || s.st_size < position) return false;
++
++	return len <= (unsigned long long) (s.st_size - position);
++}
++
+ // Constructor
+ //
+ // N.B.: the create flag only has a function when a file is opened read/write
+@@ -81,17 +108,32 @@
+ 		int flags, fd;
+ 
+ #ifndef _WIN32
+-		flags = 0;
++		// The token folder is not authenticated: a link is never followed,
++		// and the file is truncated only after the checks below
++		bool truncateFile = false;
++		flags = O_NOFOLLOW;
+ 		if (forRead && !forWrite) flags |= O_RDONLY;
+-		if (!forRead && forWrite) flags |= O_WRONLY | O_CREAT | O_TRUNC;
++		if (!forRead && forWrite) { flags |= O_WRONLY | O_CREAT; truncateFile = true; }
+ 		if (forRead && forWrite) flags |= O_RDWR;
+ 		if (forRead && forWrite && create) flags |= O_CREAT;
+-		if (forRead && forWrite && create && truncate) flags |= O_TRUNC;
++		if (forRead && forWrite && create && truncate) truncateFile = true;
+ 		// Open the file
+ 		fd = open(path.c_str(), flags, (S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH) & ~umask);
+ 		if (fd == -1)
+ 		{
+ 			ERROR_MSG("Could not open the file (%s): %s", strerror(errno), path.c_str());
++			valid = false;
++			return;
++		}
++
++		// Only a regular file with one name that this account owns, so a
++		// hard link or a file of another account is never read or written
++		struct stat s;
++		if (fstat(fd, &s) != 0 || !S_ISREG(s.st_mode) || s.st_nlink != 1 || s.st_uid != geteuid() ||
++		    (truncateFile && ftruncate(fd, 0) != 0))
++		{
++			ERROR_MSG("Refused the file %s: not a regular file with one name that this account owns", path.c_str());
++			close(fd);
+ 			valid = false;
+ 			return;
+ 		}
+@@ -104,17 +146,51 @@
+ 		valid = ((stream = fdopen(fd, fileMode.c_str())) != NULL);
+ #else
+ 		(void)umask;
++		// The token folder is not authenticated: a link or other reparse
++		// point is never followed, and the file is truncated only after
++		// the checks below
++		bool truncateFile = false;
++		DWORD access = 0;
++		DWORD disposition = OPEN_EXISTING;
+ 		flags = _O_BINARY;
++		if (forRead) access |= GENERIC_READ;
++		if (forWrite) access |= GENERIC_WRITE;
+ 		if (forRead && !forWrite) flags |= _O_RDONLY;
+-		if (!forRead && forWrite) flags |= _O_WRONLY | _O_CREAT | _O_TRUNC;
++		if (!forRead && forWrite) { flags |= _O_WRONLY; disposition = OPEN_ALWAYS; truncateFile = true; }
+ 		if (forRead && forWrite) flags |= _O_RDWR;
+-		if (forRead && forWrite && create) flags |= _O_CREAT;
+-		if (forRead && forWrite && create && truncate) flags |= _O_TRUNC;
++		if (forRead && forWrite && create) disposition = OPEN_ALWAYS;
++		if (forRead && forWrite && create && truncate) truncateFile = true;
+ 		// Open the file
+-		fd = _open(path.c_str(), flags, _S_IREAD | _S_IWRITE);
++		HANDLE handle = CreateFileA(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
++		                            disposition, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++		if (handle == INVALID_HANDLE_VALUE)
++		{
++			ERROR_MSG("Could not open the file (0x%08lx): %s", (unsigned long) GetLastError(), path.c_str());
++			valid = false;
++			return;
++		}
++
++		// Only a regular file with one name, so a hard link is never read
++		// or written
++		BY_HANDLE_FILE_INFORMATION info;
++		LARGE_INTEGER start;
++		start.QuadPart = 0;
++		if (!GetFileInformationByHandle(handle, &info) ||
++		    (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0 ||
++		    info.nNumberOfLinks != 1 ||
++		    (truncateFile && (!SetFilePointerEx(handle, start, NULL, FILE_BEGIN) || !SetEndOfFile(handle))))
++		{
++			ERROR_MSG("Refused the file %s: not a regular file with one name", path.c_str());
++			CloseHandle(handle);
++			valid = false;
++			return;
++		}
++
++		fd = _open_osfhandle((intptr_t) handle, flags);
+ 		if (fd == -1)
+ 		{
+ 			ERROR_MSG("Could not open the file (%s): %s", strerror(errno), path.c_str());
++			CloseHandle(handle);
+ 			valid = false;
+ 			return;
+ 		}
+@@ -241,8 +317,21 @@
+ 		return false;
+ 	}
+ 
+-	// Read the byte string from the file
+-	value.resize(len);
++	if (!fitsInFile(stream, len))
++	{
++		return false;
++	}
++
++	// Read the byte string from the file. A sparse file can hold a length
++	// that no memory holds, which must not end the process
++	try
++	{
++		value.resize(len);
++	}
++	catch (const std::exception&)
++	{
++		return false;
++	}
+ 
+ 	if (len == 0)
+ 	{
+@@ -283,6 +372,9 @@
+ 	unsigned long count;
+ 	if (!readULong(count)) return false;
+ 
++	// Each entry takes 8 bytes of the file
++	if (count > MAX_STORED_BYTES / 8 || !fitsInFile(stream, count * 8)) return false;
++
+ 	for (unsigned long i = 0; i < count; i++)
+ 	{
+ 		unsigned long mechType;
+@@ -306,6 +398,11 @@
+ 	unsigned long len;
+ 
+ 	if (!readULong(len))
++	{
++		return false;
++	}
++
++	if (!fitsInFile(stream, len))
+ 	{
+ 		return false;
+ 	}
+@@ -425,8 +522,20 @@
+ 		return false;
+ 	}
+ 
++	if (!fitsInFile(stream, len))
++	{
++		return false;
++	}
++
+ 	// Read the string from the file
+-	value.resize(len);
++	try
++	{
++		value.resize(len);
++	}
++	catch (const std::exception&)
++	{
++		return false;
++	}
+ 
+ 	if (fread(&value[0], 1, len, stream) != len)
+ 	{
+--- a/src/lib/slot_mgr/Token.cpp
++++ b/src/lib/slot_mgr/Token.cpp
+@@ -632,12 +632,17 @@
+ 
+ 		if (token->getTokenLabel(label))
+ 		{
+-			strncpy((char*) info->label, (char*) label.byte_str(), label.size());
++			// The token file is not authenticated: the label may be
++			// longer than the field
++			size_t labelLen = label.size() < 32 ? label.size() : 32;
++			if (labelLen != 0) memcpy(info->label, label.const_byte_str(), labelLen);
+ 		}
+ 
+ 		if (token->getTokenSerial(serial))
+ 		{
+-			strncpy((char*) info->serialNumber, (char*) serial.byte_str(), serial.size());
++			// As for the label
++			size_t serialLen = serial.size() < 16 ? serial.size() : 16;
++			if (serialLen != 0) memcpy(info->serialNumber, serial.const_byte_str(), serialLen);
+ 		}
+ 	}
+ 	else

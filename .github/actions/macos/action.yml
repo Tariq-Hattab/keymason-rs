@@ -1,0 +1,63 @@
+name: OpenSSL and SoftHSM2 on macOS
+description: Build or verify the installation on Apple silicon.
+
+inputs:
+  test:
+    description: Run keymason-sys tests during setup.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare the build directory and toolchain
+      id: image
+      shell: bash
+      run: |
+        echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+        perl -MIPC::Cmd -MLocale::Maketext::Simple -e 1
+        {
+          echo "CARGO_TARGET_DIR=$HOME/keymason-target"
+          echo "KEYMASON_SYS_DIR=$HOME/keymason-target/tmp/fips-install"
+          echo "KEYMASON_TEST_DIRECTORY=$HOME/keymason-tests"
+        } >> "$GITHUB_ENV"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/keymason-target/tmp/fips-install/install
+        key: >-
+          ${{ format('openssl-softhsm2-{0}-{1}-{2}-{3}', runner.os, runner.arch,
+          steps.image.outputs.version,
+          hashFiles('.github/actions/macos/action.yml', 'Cargo.toml', 'Cargo.lock',
+          'crates/keymason-sys/Cargo.toml',
+          'crates/keymason-sys/build.rs', 'crates/keymason-sys/src/**',
+          'crates/keymason-sys/packaging/**', 'crates/keymason-sys/third_party/**',
+          'crates/keymason-sys/openssl-*.json')) }}
+    - name: Build or verify OpenSSL and SoftHSM2
+      shell: bash
+      env:
+        RUN_TESTS: ${{ inputs.test }}
+      run: |
+        umask 077
+        if [[ "$RUN_TESTS" == true ]]; then
+          cargo test --locked --release -p keymason-sys
+        else
+          cargo run --locked --release -p keymason-sys -- "$KEYMASON_SYS_DIR"
+        fi
+        {
+          echo "OPENSSL_DIR=$KEYMASON_SYS_DIR/install"
+          echo "OPENSSL_LIBS=ssl:crypto:jitterentropy"
+          echo "OPENSSL_STATIC=1"
+        } >> "$GITHUB_ENV"
+    - name: Save observed OpenSSL test skips for review
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: macos-openssl-skips-${{ github.job }}-${{ github.run_attempt }}
+        path: ~/keymason-target/tmp/fips-install/build/logs/*-test-skips.json
+        if-no-files-found: warn

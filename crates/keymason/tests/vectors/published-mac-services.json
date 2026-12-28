@@ -1,0 +1,305 @@
+{
+  "notes": "source_case names the case: for OpenSSL the line of its MAC keyword, for the NIST response files the line of its Count and the section headers above it, for SP 800-224 the table, the line number printed in the PDF's margin and the page. sha256 is the hash of the file at url; for a zip, source_case names the file inside it. SP 800-224 is cited in its initial public draft (June 2024), which can still change before it is final; its Table 4 prints shortened tags, so those cases give expected_prefix_hex, the tag as printed. Algorithm, digest and cipher names are written as this library spells them: SHA224 becomes SHA2-224 (likewise SHA256, SHA384 and SHA512), SHA-512/224 becomes SHA2-512/224, KMAC128 becomes KMAC-128, the three-key TDES file CMACGenTDES3.rsp becomes DES-EDE3-CBC, and the GCM files become AES-128-GCM, AES-192-GCM and AES-256-GCM after their Keylen. Text inputs and Custom strings are written as hex (customization_hex), and hex is written in lower case. output_bytes is the length of the published output; xof is true where OpenSSL's case has XOF = 1. GMAC cases are GCM cases with no plaintext: iv_hex is the IV, data_hex is the AAD and expected_hex is the Tag. The CMAC TDES case uses the key Key1, Key2 and Key3 joined in that order, and its Msg = 00 with Mlen = 0 is the empty message. approved_only_error is a piece of this library's own error message (mac.rs), not from any source.",
+  "sources": [
+    {
+      "id": "openssl-evpmac-common-3.1.2",
+      "url": "https://github.com/openssl/openssl/blob/openssl-3.1.2/test/recipes/30-test_evp_data/evpmac_common.txt",
+      "sha256": "752b02be778cd6f8951c041aabd05d954c2adb59f6ea3b3a44ada3911a549ed1",
+      "license": "Licensed under the Apache License 2.0 (the \"License\"). You may not use this file except in compliance with the License. You can obtain a copy in the file LICENSE in the source distribution or at https://www.openssl.org/source/license.html",
+      "copyright": "Copyright 2001-2022 The OpenSSL Project Authors. All Rights Reserved."
+    },
+    {
+      "id": "nist-sp800-224-ipd-2024",
+      "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-224.ipd.pdf",
+      "sha256": "be111e9c06be0ca2b1a8402ab7a7aecc1e779af71101226fba5a619bc176880c",
+      "license": "Not subject to copyright protection in the United States (17 U.S.C. §105); may be subject to foreign copyright. See https://www.nist.gov/open/license",
+      "copyright": "National Institute of Standards and Technology (NIST)",
+      "changes": "Changed by Keymason, last on 2026-12-19: the cases used are copied into this JSON file; the notes and adaptation say how."
+    },
+    {
+      "id": "nist-gcm-cavp",
+      "url": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip",
+      "sha256": "f9fc479e134cde2980b3bb7cddbcb567b2cd96fd753835243ed067699f26a023",
+      "license": "Not subject to copyright protection in the United States (17 U.S.C. §105); may be subject to foreign copyright. See https://www.nist.gov/open/license",
+      "copyright": "National Institute of Standards and Technology (NIST)",
+      "changes": "Changed by Keymason, last on 2026-12-19: the cases used are copied into this JSON file; the notes and adaptation say how."
+    },
+    {
+      "id": "nist-cmac-cavp",
+      "url": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/cmactestvectors.zip",
+      "sha256": "bdda4edade394c9a2ae74d9cd0921caa120c911a5e735e37abf39d0d5f062be1",
+      "license": "Not subject to copyright protection in the United States (17 U.S.C. §105); may be subject to foreign copyright. See https://www.nist.gov/open/license",
+      "copyright": "National Institute of Standards and Technology (NIST)",
+      "changes": "Changed by Keymason, last on 2026-12-19: the cases used are copied into this JSON file; the notes and adaptation say how."
+    }
+  ],
+  "vectors": [
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 46: MAC = HMAC, Algorithm = SHA1",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA1",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3d626c6f636b6c656e"
+      },
+      "expected_hex": "5fd596ee78d5553c8ff4e72d266dfd192366da29"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 70: MAC = HMAC, Algorithm = SHA224",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-224",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3d626c6f636b6c656e"
+      },
+      "expected_hex": "c7405e3ae058e8cd30b08b4140248581ed174cb34e1224bcc1efc81b"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 90: MAC = HMAC, Algorithm = SHA256",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-256",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3d626c6f636b6c656e"
+      },
+      "expected_hex": "8bb9a1db9806f20df7f77b82138c7914d174d59e13dc4d0169c9057b133e1d62"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 110: MAC = HMAC, Algorithm = SHA384",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-384",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3d626c6f636b6c656e"
+      },
+      "expected_hex": "63c5daa5e651847ca897c95814ab830bededc7d25e83eef9195cd45857a37f448947858f5af50cc2b1b730ddf29671a9"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 130: MAC = HMAC, Algorithm = SHA512",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-512",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3d626c6f636b6c656e"
+      },
+      "expected_hex": "fc25e240658ca785b7a811a8d3f7b4ca48cfa26a8a366bf2cd1f836b05fcb024bd36853081811d6cea4216ebad79da1cfcb95ea4586b8a0ce356596a55fb1347"
+    },
+    {
+      "source_id": "nist-sp800-224-ipd-2024",
+      "source_case": "Table 4, from PDF line 682, page 19: SHA-512/224 (tcid = 301), 120-bit tag",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-512/224",
+        "key_hex": "6036db046aac5778cef2e795a9787347310907d711d0a2bf1d15b1bfa5eb",
+        "data_hex": "4407f708fb4eb39882e7fa552474c595"
+      },
+      "expected_prefix_hex": "f5aa41547f04b336ad6862f64d1f50"
+    },
+    {
+      "source_id": "nist-sp800-224-ipd-2024",
+      "source_case": "Table 4, from PDF line 685, page 20: SHA-512/256 (tcid = 76), 136-bit tag",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA2-512/256",
+        "key_hex": "d3f8bbe410dc40ea2ba2176bd99e0905c8f8ede67fa40a33897f1ce38cba34c3ad4d5207",
+        "data_hex": "7afe75e5d204235a462bb282c648278c"
+      },
+      "expected_prefix_hex": "23c7cfbe4921b9a4d862b01b6f86273e24"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 154: MAC = HMAC, Algorithm = SHA3-224",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA3-224",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3c626c6f636b6c656e"
+      },
+      "expected_hex": "332cfd59347fdb8e576e77260be4aba2d6dc53117b3bfb52c6d18c04"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 174: MAC = HMAC, Algorithm = SHA3-256",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA3-256",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3c626c6f636b6c656e"
+      },
+      "expected_hex": "4fe8e202c4f058e8dddc23d8c34e467343e23555e24fc2f025d598f558f67205"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 194: MAC = HMAC, Algorithm = SHA3-384",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA3-384",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3c626c6f636b6c656e"
+      },
+      "expected_hex": "d588a3c51f3f2d906e8298c1199aa8ff6296218127f6b38a90b6afe2c5617725bc99987f79b22a557b6520db710b7f42"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 214: MAC = HMAC, Algorithm = SHA3-512",
+      "request": {
+        "algorithm": "HMAC",
+        "digest": "SHA3-512",
+        "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "data_hex": "53616d706c65206d65737361676520666f72206b65796c656e3c626c6f636b6c656e"
+      },
+      "expected_hex": "4efd629d6c71bf86162658f29943b1c308ce27cdfa6db0d9c3ce81763f9cbce5f7ebe9868031db1a8f8eb7b6b95e5c5e3f657a8996c86a2f6527e307f0213196"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 244: MAC = CMAC, Algorithm = AES-128-CBC",
+      "request": {
+        "algorithm": "CMAC",
+        "cipher": "AES-128-CBC",
+        "key_hex": "77a77faf290c1fa30c683df16ba7a77b",
+        "data_hex": "020683e1f0392f4cac54318b6029259e9c553dbc4b6ad998e64d58e4e7dc2e13"
+      },
+      "expected_hex": "fbfea41bf9740cb501f1292c21cebb40"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 250: MAC = CMAC by EVP_PKEY, Algorithm = AES-192-CBC",
+      "request": {
+        "algorithm": "CMAC",
+        "cipher": "AES-192-CBC",
+        "key_hex": "7b32391369aa4ca97558095be3c3ec862bd057cef1e32d62",
+        "data_hex": ""
+      },
+      "expected_hex": "e4d9340b03e67defd4969cc1ed3735e6"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 256: MAC = CMAC, Algorithm = AES-256-CBC",
+      "request": {
+        "algorithm": "CMAC",
+        "cipher": "AES-256-CBC",
+        "key_hex": "0b122ac8f34ed1fe082a3625d157561454167ac145a10bbf77c6a70596d574f1",
+        "data_hex": "498b53fdec87edcbf07097dccde93a084bad7501a224e388df349ce18959fe8485f8ad1537f0d896ea73bedc7214713f"
+      },
+      "expected_hex": "f62c46329b41085625669baf51dea66a"
+    },
+    {
+      "source_id": "nist-cmac-cavp",
+      "source_case": "CMACGenTDES3.rsp line 95: Count = 8, Klen = 3, Mlen = 0, Tlen = 8",
+      "request": {
+        "algorithm": "CMAC",
+        "cipher": "DES-EDE3-CBC",
+        "key_hex": "f87c4c3df71fd98ce532f41ffe315820514fad7c7aae2f46",
+        "data_hex": ""
+      },
+      "expected_hex": "19fbd3dc154bc139",
+      "approved_only_error": "allowed AES cipher"
+    },
+    {
+      "source_id": "nist-gcm-cavp",
+      "source_case": "gcmEncryptExtIV128.rsp line 895: [Keylen = 128] [IVlen = 96] [PTlen = 0] [AADlen = 128] [Taglen = 128] Count = 0",
+      "request": {
+        "algorithm": "GMAC",
+        "cipher": "AES-128-GCM",
+        "key_hex": "77be63708971c4e240d1cb79e8d77feb",
+        "iv_hex": "e0e00f19fed7ba0136a797f3",
+        "data_hex": "7a43ec1d9c0a5a78a0b16533a6213cab"
+      },
+      "expected_hex": "209fcc8d3675ed938e9c7166709dd946"
+    },
+    {
+      "source_id": "nist-gcm-cavp",
+      "source_case": "gcmEncryptExtIV192.rsp line 895: [Keylen = 192] [IVlen = 96] [PTlen = 0] [AADlen = 128] [Taglen = 128] Count = 0",
+      "request": {
+        "algorithm": "GMAC",
+        "cipher": "AES-192-GCM",
+        "key_hex": "41c5da8667ef725220ffe39ae0ac590ac9fca729ab60ada0",
+        "iv_hex": "05ad13a5e2c2ab667e1a6fbc",
+        "data_hex": "8b5c124bef6e2f0fe4d8c95cd5fa4cf1"
+      },
+      "expected_hex": "204bdb1bd62154bf08922aaa54eed705"
+    },
+    {
+      "source_id": "nist-gcm-cavp",
+      "source_case": "gcmEncryptExtIV256.rsp line 895: [Keylen = 256] [IVlen = 96] [PTlen = 0] [AADlen = 128] [Taglen = 128] Count = 0",
+      "request": {
+        "algorithm": "GMAC",
+        "cipher": "AES-256-GCM",
+        "key_hex": "78dc4e0aaf52d935c3c01eea57428f00ca1fd475f5da86a49c8dd73d68c8e223",
+        "iv_hex": "d79cf22d504cc793c3fb6c8a",
+        "data_hex": "b96baa8c1c75a671bfb2d08d06be5f36"
+      },
+      "expected_hex": "3e5d486aa2e30b22e040b85723a06e76"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 344: MAC = KMAC128, Ctrl = xof:0",
+      "request": {
+        "algorithm": "KMAC-128",
+        "key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "data_hex": "00010203",
+        "output_bytes": 32,
+        "customization_hex": "",
+        "xof": false
+      },
+      "expected_hex": "e5780b0d3ea6f7d3a429c5706aa43a00fadbd7d49628839e3187243f456ee14e"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 389: MAC = KMAC128, XOF = 1",
+      "request": {
+        "algorithm": "KMAC-128",
+        "key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "data_hex": "00010203",
+        "output_bytes": 32,
+        "customization_hex": "",
+        "xof": true
+      },
+      "expected_hex": "cd83740bbd92ccc8cf032b1481a0f4460e7ca9dd12b08a0c4031178bacd6ec35"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 395: MAC = KMAC128, XOF = 1, Custom = \"My Tagged Application\"",
+      "request": {
+        "algorithm": "KMAC-128",
+        "key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "data_hex": "00010203",
+        "output_bytes": 32,
+        "customization_hex": "4d7920546167676564204170706c69636174696f6e",
+        "xof": true
+      },
+      "expected_hex": "31a44527b4ed9f5c6101d11de6d26f0620aa5c341def41299657fe9df1a3b16c"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 366: MAC = KMAC256, Custom = \"My Tagged Application\"",
+      "request": {
+        "algorithm": "KMAC-256",
+        "key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "data_hex": "00010203",
+        "output_bytes": 64,
+        "customization_hex": "4d7920546167676564204170706c69636174696f6e",
+        "xof": false
+      },
+      "expected_hex": "20c570c31346f703c9ac36c61c03cb64c3970d0cfc787e9b79599d273a68d2f7f69d4cc3de9d104a351689f27cf6f5951f0103f33f4f24871024d9c27773a8dd"
+    },
+    {
+      "source_id": "openssl-evpmac-common-3.1.2",
+      "source_case": "evpmac_common.txt line 410: MAC = KMAC256, XOF = 1, Custom = \"My Tagged Application\"",
+      "request": {
+        "algorithm": "KMAC-256",
+        "key_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+        "data_hex": "00010203",
+        "output_bytes": 64,
+        "customization_hex": "4d7920546167676564204170706c69636174696f6e",
+        "xof": true
+      },
+      "expected_hex": "1755133f1534752aad0748f2c706fb5c784512cab835cd15676b16c0c6647fa96faa7af634a0bf8ff6df39374fa00fad9a39e322a7c92065a64eb1fb0801eb2b"
+    }
+  ]
+}

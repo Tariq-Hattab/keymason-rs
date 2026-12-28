@@ -1,0 +1,8 @@
+# Comments use short sentences a reader without a programming background can
+# follow. A sentence of more than 25 words is flagged.
+extends: occurrence
+message: "This sentence has more than 25 words. Split it."
+level: warning
+scope: sentence
+max: 25
+token: '\b(\w+)\b'

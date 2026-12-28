@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Grant Mercer
+# SPDX-License-Identifier: MIT
+# From vale-llm-slop v0.1.0, https://github.com/Syntaf/vale-llm-slop
+# Limit matches to adverbs and comparatives so ordinary lists pass.
+extends: existence
+message: "Rule-of-three cadence: '%s'. Cut to the one that matters."
+link: https://github.com/Syntaf/vale-llm-slop#sloptricolon
+level: suggestion
+ignorecase: true
+nonword: true
+tokens:
+  - '\b\w+ly,\s+\w+ly,\s+and\s+\w+ly\b'
+  - '\b(?:more|less)\s+\w+,\s+(?:more|less)\s+\w+,\s+and\s+(?:more|less)\s+\w+\b'
+  - '\b\w+er,\s+\w+er,\s+and\s+\w+er\b'

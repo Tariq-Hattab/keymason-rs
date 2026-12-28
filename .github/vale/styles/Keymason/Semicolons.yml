@@ -1,0 +1,8 @@
+# Comments and doc strings use short sentences with no semicolons.
+# Code spans and code blocks are skipped, so Rust code in examples is fine.
+extends: existence
+message: "Remove the semicolon. Split the text into two sentences."
+level: error
+nonword: true
+tokens:
+  - ';'

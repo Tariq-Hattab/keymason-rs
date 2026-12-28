@@ -1,0 +1,2869 @@
+--- a/src/lib/SoftHSM.cpp
++++ b/src/lib/SoftHSM.cpp
+@@ -662,6 +662,17 @@
+ 	{
+ 		WARNING_MSG("Could not open log file, using syslog");
+ 	}
++
++#if defined(WITH_OPENSSL)
++	// Load the OpenSSL configuration, and require FIPS when asked
++	if (!OSSLCryptoFactory::loadConfig(Configuration::i()->getString("openssl.config", ""),
++					   Configuration::i()->getBool("openssl.require_fips", false)))
++	{
++		ERROR_MSG("Could not set up OpenSSL");
++		closeLogFile();
++		return CKR_GENERAL_ERROR;
++	}
++#endif
+ 
+ 	// Configure object store storage backend used by all tokens.
+ 	if (!ObjectStoreToken::selectBackend(Configuration::i()->getString("objectstore.backend", DEFAULT_OBJECTSTORE_BACKEND)))
+--- a/src/lib/common/Configuration.cpp
++++ b/src/lib/common/Configuration.cpp
+@@ -52,6 +52,8 @@
+ 	{ "slots.removable",		CONFIG_TYPE_BOOL },
+ 	{ "slots.mechanisms",		CONFIG_TYPE_STRING },
+ 	{ "library.reset_on_fork",	CONFIG_TYPE_BOOL },
++	{ "openssl.config",		CONFIG_TYPE_STRING },
++	{ "openssl.require_fips",	CONFIG_TYPE_BOOL },
+ 	{ "",				CONFIG_TYPE_UNSUPPORTED }
+ };
+ 
+--- a/src/lib/common/SimpleConfigLoader.cpp
++++ b/src/lib/common/SimpleConfigLoader.cpp
+@@ -56,6 +56,15 @@
+ std::auto_ptr<SimpleConfigLoader> SimpleConfigLoader::instance(NULL);
+ #endif
+ 
++// The configuration file set by the caller, if any
++std::string SimpleConfigLoader::configFile;
++
++// Set the configuration file
++void SimpleConfigLoader::setConfigFile(const std::string& path)
++{
++	configFile = path;
++}
++
+ // Return the one-and-only instance
+ SimpleConfigLoader* SimpleConfigLoader::i()
+ {
+@@ -295,6 +304,11 @@
+ 
+ char* SimpleConfigLoader::getConfigPath()
+ {
++	if (!configFile.empty())
++	{
++		return strdup(configFile.c_str());
++	}
++
+ 	char* configPath = get_env_var_path();
+ 	char* tpath;
+ 
+--- a/src/lib/common/SimpleConfigLoader.h
++++ b/src/lib/common/SimpleConfigLoader.h
+@@ -34,6 +34,7 @@
+ #define _SOFTHSM_V2_SIMPLECONFIGLOADER_H
+ 
+ #include <memory>
++#include <string>
+ #include "config.h"
+ #include "Configuration.h"
+ 
+@@ -46,7 +47,13 @@
+ 
+ 	virtual bool loadConfiguration();
+ 
++	// Use this configuration file instead of the one SOFTHSM2_CONF or the
++	// user's folder names. An empty path restores the usual search.
++	static void setConfigFile(const std::string& path);
++
+ private:
++	static std::string configFile;
++
+ 	SimpleConfigLoader();
+ 	char* getConfigPath();
+ 	char* trimString(char* text);
+--- a/src/lib/crypto/OSSLCryptoFactory.cpp
++++ b/src/lib/crypto/OSSLCryptoFactory.cpp
+@@ -81,6 +81,8 @@
+ #include <openssl/crypto.h>
+ #include <openssl/err.h>
+ #include <openssl/rand.h>
++#include <openssl/evp.h>
++#include <openssl/provider.h>
+ #ifdef WITH_GOST
+ #include <openssl/objects.h>
+ #endif
+@@ -315,6 +317,27 @@
+ void OSSLCryptoFactory::reset()
+ {
+ 	instance->reset();
++}
++
++// Load an OpenSSL configuration file and check the FIPS provider
++bool OSSLCryptoFactory::loadConfig(const std::string& path, bool requireFips)
++{
++	if (!path.empty() && !OSSL_LIB_CTX_load_config(NULL, path.c_str()))
++	{
++		ERROR_MSG("Could not load the OpenSSL configuration %s", path.c_str());
++		ERR_clear_error();
++		return false;
++	}
++
++	if (requireFips &&
++	    (!OSSL_PROVIDER_available(NULL, "fips") ||
++	     !EVP_default_properties_is_fips_enabled(NULL)))
++	{
++		ERROR_MSG("The OpenSSL FIPS provider is required but is not active");
++		return false;
++	}
++
++	return true;
+ }
+ 
+ #ifdef WITH_FIPS
+--- a/src/lib/crypto/OSSLCryptoFactory.h
++++ b/src/lib/crypto/OSSLCryptoFactory.h
+@@ -41,6 +41,7 @@
+ #include "MacAlgorithm.h"
+ #include "RNG.h"
+ #include <memory>
++#include <string>
+ #include <openssl/conf.h>
+ #if !defined(WITHOUT_OPENSSL_ENGINES) && !defined(OPENSSL_NO_ENGINE)
+ #define WITH_ENGINES 1
+@@ -56,6 +57,11 @@
+ 
+ 	// This will destroy the one-and-only instance.
+ 	static void reset();
++
++	// Load an OpenSSL configuration file into the default library context
++	// (an empty path loads nothing). With requireFips, fail unless the FIPS
++	// provider is active and the default properties select it.
++	static bool loadConfig(const std::string& path, bool requireFips);
+ 
+ #ifdef WITH_FIPS
+ 	// Return the FIPS 140-2 selftest status
+--- a/src/lib/crypto/OSSLDSA.cpp
++++ b/src/lib/crypto/OSSLDSA.cpp
+@@ -39,9 +39,143 @@
+ #include "OSSLComp.h"
+ #include "OSSLUtil.h"
+ #include <algorithm>
++#include <openssl/core_names.h>
+ #include <openssl/dsa.h>
+-#include <openssl/pem.h>
+ #include <openssl/err.h>
++#include <openssl/evp.h>
++#include <string.h>
++
++// The OpenSSL digest of a hashed DSA mechanism, or NULL for plain DSA
++static const EVP_MD* mech2md(const AsymMech::Type mechanism)
++{
++	switch (mechanism)
++	{
++		case AsymMech::DSA_SHA1:
++			return EVP_sha1();
++		case AsymMech::DSA_SHA224:
++			return EVP_sha224();
++		case AsymMech::DSA_SHA256:
++			return EVP_sha256();
++		case AsymMech::DSA_SHA384:
++			return EVP_sha384();
++		case AsymMech::DSA_SHA512:
++			return EVP_sha512();
++		case AsymMech::DSA_SHA3_224:
++			return EVP_sha3_224();
++		case AsymMech::DSA_SHA3_256:
++			return EVP_sha3_256();
++		case AsymMech::DSA_SHA3_384:
++			return EVP_sha3_384();
++		case AsymMech::DSA_SHA3_512:
++			return EVP_sha3_512();
++		default:
++			return NULL;
++	}
++}
++
++// Sign a digest and return r and s, each padded to half the output length
++static bool dsaSign(OSSLDSAPrivateKey* pk, const ByteString& digest, const EVP_MD* md, ByteString& signature)
++{
++	EVP_PKEY* pkey = pk->getOSSLKey();
++	if (pkey == NULL)
++	{
++		ERROR_MSG("Could not get the OpenSSL private key");
++		return false;
++	}
++	size_t sigLen = pk->getOutputLength();
++
++	ByteString der;
++	size_t derLen = 0;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
++	bool ok = (ctx != NULL) &&
++		(EVP_PKEY_sign_init(ctx) > 0) &&
++		(md == NULL || EVP_PKEY_CTX_set_signature_md(ctx, md) > 0) &&
++		(EVP_PKEY_sign(ctx, NULL, &derLen, digest.const_byte_str(), digest.size()) > 0);
++	if (ok)
++	{
++		der.resize(derLen);
++		ok = (EVP_PKEY_sign(ctx, &der[0], &derLen, digest.const_byte_str(), digest.size()) > 0);
++	}
++	EVP_PKEY_CTX_free(ctx);
++	if (!ok)
++	{
++		ERROR_MSG("DSA sign failed: %s", ERR_error_string(ERR_get_error(), NULL));
++		return false;
++	}
++
++	// Store the 2 values with padding
++	const unsigned char* p = der.const_byte_str();
++	DSA_SIG* sig = d2i_DSA_SIG(NULL, &p, (long) derLen);
++	if (sig == NULL)
++	{
++		ERROR_MSG("Could not decode the DSA signature");
++		return false;
++	}
++	const BIGNUM* bn_r = NULL;
++	const BIGNUM* bn_s = NULL;
++	DSA_SIG_get0(sig, &bn_r, &bn_s);
++	signature.resize(sigLen);
++	ok = (BN_bn2binpad(bn_r, &signature[0], (int) (sigLen / 2)) == (int) (sigLen / 2)) &&
++		(BN_bn2binpad(bn_s, &signature[sigLen / 2], (int) (sigLen / 2)) == (int) (sigLen / 2));
++	DSA_SIG_free(sig);
++	return ok;
++}
++
++// Verify r and s, each padded to half the output length, over a digest
++static bool dsaVerify(OSSLDSAPublicKey* pk, const ByteString& digest, const EVP_MD* md, const ByteString& signature)
++{
++	EVP_PKEY* pkey = pk->getOSSLKey();
++	if (pkey == NULL)
++	{
++		ERROR_MSG("Could not get the OpenSSL public key");
++		return false;
++	}
++	size_t sigLen = pk->getOutputLength();
++	if (signature.size() != sigLen)
++		return false;
++	DSA_SIG* sig = DSA_SIG_new();
++	if (sig == NULL)
++		return false;
++	const unsigned char *s = signature.const_byte_str();
++	BIGNUM* bn_r = BN_bin2bn(s, (int) (sigLen / 2), NULL);
++	BIGNUM* bn_s = BN_bin2bn(s + sigLen / 2, (int) (sigLen / 2), NULL);
++	if (bn_r == NULL || bn_s == NULL ||
++	    !DSA_SIG_set0(sig, bn_r, bn_s))
++	{
++		BN_free(bn_r);
++		BN_free(bn_s);
++		DSA_SIG_free(sig);
++		return false;
++	}
++	unsigned char* der = NULL;
++	int derLen = i2d_DSA_SIG(sig, &der);
++	DSA_SIG_free(sig);
++	if (derLen <= 0)
++	{
++		ERROR_MSG("Could not encode the DSA signature");
++		return false;
++	}
++
++	int ret = -1;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
++	if ((ctx != NULL) &&
++	    (EVP_PKEY_verify_init(ctx) > 0) &&
++	    (md == NULL || EVP_PKEY_CTX_set_signature_md(ctx, md) > 0))
++	{
++		ret = EVP_PKEY_verify(ctx, der, derLen, digest.const_byte_str(), digest.size());
++	}
++	EVP_PKEY_CTX_free(ctx);
++	OPENSSL_free(der);
++	if (ret != 1)
++	{
++		if (ret < 0)
++			ERROR_MSG("DSA verify failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		return false;
++	}
++
++	return true;
++}
+ 
+ // Constructor
+ OSSLDSA::OSSLDSA()
+@@ -76,24 +210,7 @@
+ 		}
+ 
+ 		OSSLDSAPrivateKey* pk = (OSSLDSAPrivateKey*) privateKey;
+-		DSA* dsa = pk->getOSSLKey();
+-
+-		// Perform the signature operation
+-		unsigned int sigLen = pk->getOutputLength();
+-		signature.resize(sigLen);
+-		memset(&signature[0], 0, sigLen);
+-		int dLen = dataToSign.size();
+-		DSA_SIG* sig = DSA_do_sign(dataToSign.const_byte_str(), dLen, dsa);
+-		if (sig == NULL)
+-			return false;
+-		// Store the 2 values with padding
+-		const BIGNUM* bn_r = NULL;
+-		const BIGNUM* bn_s = NULL;
+-		DSA_SIG_get0(sig, &bn_r, &bn_s);
+-		BN_bn2bin(bn_r, &signature[sigLen / 2 - BN_num_bytes(bn_r)]);
+-		BN_bn2bin(bn_s, &signature[sigLen - BN_num_bytes(bn_s)]);
+-		DSA_SIG_free(sig);
+-		return true;
++		return dsaSign(pk, dataToSign, NULL, signature);
+ 	}
+ 	else
+ 	{
+@@ -210,6 +327,7 @@
+ {
+ 	// Save necessary state before calling super class signFinal
+ 	OSSLDSAPrivateKey* pk = (OSSLDSAPrivateKey*) currentPrivateKey;
++	AsymMech::Type mechanism = currentMechanism;
+ 
+ 	if (!AsymmetricAlgorithm::signFinal(signature))
+ 	{
+@@ -228,23 +346,7 @@
+ 		return false;
+ 	}
+ 
+-	DSA* dsa = pk->getOSSLKey();
+-
+-	// Perform the signature operation
+-	unsigned int sigLen = pk->getOutputLength();
+-	signature.resize(sigLen);
+-	memset(&signature[0], 0, sigLen);
+-	DSA_SIG* sig = DSA_do_sign(&hash[0], hash.size(), dsa);
+-	if (sig == NULL)
+-		return false;
+-	// Store the 2 values with padding
+-	const BIGNUM* bn_r = NULL;
+-	const BIGNUM* bn_s = NULL;
+-	DSA_SIG_get0(sig, &bn_r, &bn_s);
+-	BN_bn2bin(bn_r, &signature[sigLen / 2 - BN_num_bytes(bn_r)]);
+-	BN_bn2bin(bn_s, &signature[sigLen - BN_num_bytes(bn_s)]);
+-	DSA_SIG_free(sig);
+-	return true;
++	return dsaSign(pk, hash, mech2md(mechanism), signature);
+ }
+ 
+ // Verification functions
+@@ -264,36 +366,7 @@
+ 			return false;
+ 		}
+ 
+-		// Perform the verify operation
+-		OSSLDSAPublicKey* pk = (OSSLDSAPublicKey*) publicKey;
+-		unsigned int sigLen = pk->getOutputLength();
+-		if (signature.size() != sigLen)
+-			return false;
+-		DSA_SIG* sig = DSA_SIG_new();
+-		if (sig == NULL)
+-			return false;
+-		const unsigned char *s = signature.const_byte_str();
+-		BIGNUM* bn_r = BN_bin2bn(s, sigLen / 2, NULL);
+-		BIGNUM* bn_s = BN_bin2bn(s + sigLen / 2, sigLen / 2, NULL);
+-		if (bn_r == NULL || bn_s == NULL ||
+-		    !DSA_SIG_set0(sig, bn_r, bn_s))
+-		{
+-			DSA_SIG_free(sig);
+-			return false;
+-		}
+-		int dLen = originalData.size();
+-		int ret = DSA_do_verify(originalData.const_byte_str(), dLen, sig, pk->getOSSLKey());
+-		if (ret != 1)
+-		{
+-			if (ret < 0)
+-				ERROR_MSG("DSA verify failed (0x%08X)", ERR_get_error());
+-
+-			DSA_SIG_free(sig);
+-			return false;
+-		}
+-
+-		DSA_SIG_free(sig);
+-		return true;
++		return dsaVerify((OSSLDSAPublicKey*) publicKey, originalData, NULL, signature);
+ 	}
+ 	else
+ 	{
+@@ -411,6 +484,7 @@
+ {
+ 	// Save necessary state before calling super class verifyFinal
+ 	OSSLDSAPublicKey* pk = (OSSLDSAPublicKey*) currentPublicKey;
++	AsymMech::Type mechanism = currentMechanism;
+ 
+ 	if (!AsymmetricAlgorithm::verifyFinal(signature))
+ 	{
+@@ -429,34 +503,7 @@
+ 		return false;
+ 	}
+ 
+-	// Perform the verify operation
+-	unsigned int sigLen = pk->getOutputLength();
+-	if (signature.size() != sigLen)
+-		return false;
+-	DSA_SIG* sig = DSA_SIG_new();
+-	if (sig == NULL)
+-		return false;
+-	const unsigned char *s = signature.const_byte_str();
+-	BIGNUM* bn_r = BN_bin2bn(s, sigLen / 2, NULL);
+-	BIGNUM* bn_s = BN_bin2bn(s + sigLen / 2, sigLen / 2, NULL);
+-	if (bn_r == NULL || bn_s == NULL ||
+-	    !DSA_SIG_set0(sig, bn_r, bn_s))
+-	{
+-		DSA_SIG_free(sig);
+-		return false;
+-	}
+-	int ret = DSA_do_verify(&hash[0], hash.size(), sig, pk->getOSSLKey());
+-	if (ret != 1)
+-	{
+-		if (ret < 0)
+-			ERROR_MSG("DSA verify failed (0x%08X)", ERR_get_error());
+-
+-		DSA_SIG_free(sig);
+-		return false;
+-	}
+-
+-	DSA_SIG_free(sig);
+-	return true;
++	return dsaVerify(pk, hash, mech2md(mechanism), signature);
+ }
+ 
+ // Encryption functions
+@@ -499,41 +546,31 @@
+ 	DSAParameters* params = (DSAParameters*) parameters;
+ 
+ 	// Generate the key-pair
+-	DSA* dsa = DSA_new();
+-	if (dsa == NULL)
+-	{
+-		ERROR_MSG("Failed to instantiate OpenSSL DSA object");
+-
+-		return false;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-	DSA_set_method(dsa, DSA_get_default_method());
+-
+-	BIGNUM* bn_p = OSSL::byteString2bn(params->getP());
+-	BIGNUM* bn_q = OSSL::byteString2bn(params->getQ());
+-	BIGNUM* bn_g = OSSL::byteString2bn(params->getG());
+-	DSA_set0_pqg(dsa, bn_p, bn_q, bn_g);
+-
+-	if (DSA_generate_key(dsa) != 1)
+-	{
+-		ERROR_MSG("DSA key generation failed (0x%08X)", ERR_get_error());
+-
+-		DSA_free(dsa);
+-
+-		return false;
+-	}
++	EVP_PKEY* domain = OSSL::byteString2dsaKey(params->getP(), params->getQ(), params->getG(), ByteString(), ByteString());
++	EVP_PKEY_CTX* ctx = (domain != NULL) ? EVP_PKEY_CTX_new_from_pkey(NULL, domain, NULL) : NULL;
++	EVP_PKEY* pkey = NULL;
++	if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_generate(ctx, &pkey) <= 0)
++	{
++		ERROR_MSG("DSA key generation failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		EVP_PKEY_CTX_free(ctx);
++		EVP_PKEY_free(domain);
++
++		return false;
++	}
++	EVP_PKEY_CTX_free(ctx);
++	EVP_PKEY_free(domain);
+ 
+ 	// Create an asymmetric key-pair object to return
+ 	OSSLDSAKeyPair* kp = new OSSLDSAKeyPair();
+ 
+-	((OSSLDSAPublicKey*) kp->getPublicKey())->setFromOSSL(dsa);
+-	((OSSLDSAPrivateKey*) kp->getPrivateKey())->setFromOSSL(dsa);
++	((OSSLDSAPublicKey*) kp->getPublicKey())->setFromOSSL(pkey);
++	((OSSLDSAPrivateKey*) kp->getPrivateKey())->setFromOSSL(pkey);
+ 
+ 	*ppKeyPair = kp;
+ 
+ 	// Release the key
+-	DSA_free(dsa);
++	EVP_PKEY_free(pkey);
+ 
+ 	return true;
+ }
+@@ -569,31 +606,38 @@
+ 		return false;
+ 	}
+ 
+-	DSA* dsa = DSA_new();
+-
+-	if (dsa == NULL ||
+-	    !DSA_generate_parameters_ex(dsa, bitLen, NULL, 0, NULL, NULL, NULL))
+-	{
+-		ERROR_MSG("Failed to generate %d bit DSA parameters", bitLen);
+-
+-		return false;
+-	}
++	// FIPS 186-4 sizes: a 160 bit q below 2048 bit p, 256 bit q from there on
++	unsigned int pbits = (unsigned int) bitLen;
++	unsigned int qbits = (bitLen >= 2048) ? 256 : 160;
++	OSSL_PARAM gen[3];
++	gen[0] = OSSL_PARAM_construct_uint(OSSL_PKEY_PARAM_FFC_PBITS, &pbits);
++	gen[1] = OSSL_PARAM_construct_uint(OSSL_PKEY_PARAM_FFC_QBITS, &qbits);
++	gen[2] = OSSL_PARAM_construct_end();
++	EVP_PKEY* domain = NULL;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "DSA", NULL);
++	if (ctx == NULL ||
++	    EVP_PKEY_paramgen_init(ctx) <= 0 ||
++	    EVP_PKEY_CTX_set_params(ctx, gen) <= 0 ||
++	    EVP_PKEY_paramgen(ctx, &domain) <= 0)
++	{
++		ERROR_MSG("Failed to generate %d bit DSA parameters: %s", bitLen, ERR_error_string(ERR_get_error(), NULL));
++
++		EVP_PKEY_CTX_free(ctx);
++
++		return false;
++	}
++	EVP_PKEY_CTX_free(ctx);
+ 
+ 	// Store the DSA parameters
+ 	DSAParameters* params = new DSAParameters();
+ 
+-	const BIGNUM* bn_p = NULL;
+-	const BIGNUM* bn_q = NULL;
+-	const BIGNUM* bn_g = NULL;
+-	DSA_get0_pqg(dsa, &bn_p, &bn_q, &bn_g);
+-
+-	ByteString p = OSSL::bn2ByteString(bn_p); params->setP(p);
+-	ByteString q = OSSL::bn2ByteString(bn_q); params->setQ(q);
+-	ByteString g = OSSL::bn2ByteString(bn_g); params->setG(g);
++	params->setP(OSSL::pkeyBnParam(domain, OSSL_PKEY_PARAM_FFC_P));
++	params->setQ(OSSL::pkeyBnParam(domain, OSSL_PKEY_PARAM_FFC_Q));
++	params->setG(OSSL::pkeyBnParam(domain, OSSL_PKEY_PARAM_FFC_G));
+ 
+ 	*ppParams = params;
+ 
+-	DSA_free(dsa);
++	EVP_PKEY_free(domain);
+ 
+ 	return true;
+ }
+--- a/src/lib/crypto/OSSLDSAPrivateKey.cpp
++++ b/src/lib/crypto/OSSLDSAPrivateKey.cpp
+@@ -32,69 +32,41 @@
+ 
+ #include "config.h"
+ #include "log.h"
+-#include "OSSLComp.h"
+ #include "OSSLDSAPrivateKey.h"
+ #include "OSSLUtil.h"
+-#include <openssl/bn.h>
++#include <openssl/core_names.h>
+ #include <openssl/x509.h>
+-#ifdef WITH_FIPS
+-#include <openssl/fips.h>
+-#endif
+ #include <string.h>
+ 
+ // Constructors
+ OSSLDSAPrivateKey::OSSLDSAPrivateKey()
+ {
+-	dsa = NULL;
++	pkey = NULL;
+ }
+ 
+-OSSLDSAPrivateKey::OSSLDSAPrivateKey(const DSA* inDSA)
++OSSLDSAPrivateKey::OSSLDSAPrivateKey(const EVP_PKEY* inPKEY)
+ {
+-	dsa = NULL;
++	pkey = NULL;
+ 
+-	setFromOSSL(inDSA);
++	setFromOSSL(inPKEY);
+ }
+ 
+ // Destructor
+ OSSLDSAPrivateKey::~OSSLDSAPrivateKey()
+ {
+-	DSA_free(dsa);
++	EVP_PKEY_free(pkey);
+ }
+ 
+ // The type
+ /*static*/ const char* OSSLDSAPrivateKey::type = "OpenSSL DSA Private Key";
+ 
+ // Set from OpenSSL representation
+-void OSSLDSAPrivateKey::setFromOSSL(const DSA* inDSA)
++void OSSLDSAPrivateKey::setFromOSSL(const EVP_PKEY* inPKEY)
+ {
+-	const BIGNUM* bn_p = NULL;
+-	const BIGNUM* bn_q = NULL;
+-	const BIGNUM* bn_g = NULL;
+-	const BIGNUM* bn_priv_key = NULL;
+-
+-	DSA_get0_pqg(inDSA, &bn_p, &bn_q, &bn_g);
+-	DSA_get0_key(inDSA, NULL, &bn_priv_key);
+-
+-	if (bn_p)
+-	{
+-		ByteString inP = OSSL::bn2ByteString(bn_p);
+-		setP(inP);
+-	}
+-	if (bn_q)
+-	{
+-		ByteString inQ = OSSL::bn2ByteString(bn_q);
+-		setQ(inQ);
+-	}
+-	if (bn_g)
+-	{
+-		ByteString inG = OSSL::bn2ByteString(bn_g);
+-		setG(inG);
+-	}
+-	if (bn_priv_key)
+-	{
+-		ByteString inX = OSSL::bn2ByteString(bn_priv_key);
+-		setX(inX);
+-	}
++	setP(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_P));
++	setQ(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_Q));
++	setG(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_G));
++	setX(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_PRIV_KEY));
+ }
+ 
+ // Check if the key is of the given type
+@@ -108,63 +80,38 @@
+ {
+ 	DSAPrivateKey::setX(inX);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+-
+ 
+ // Setters for the DSA domain parameters
+ void OSSLDSAPrivateKey::setP(const ByteString& inP)
+ {
+ 	DSAPrivateKey::setP(inP);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ void OSSLDSAPrivateKey::setQ(const ByteString& inQ)
+ {
+ 	DSAPrivateKey::setQ(inQ);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ void OSSLDSAPrivateKey::setG(const ByteString& inG)
+ {
+ 	DSAPrivateKey::setG(inG);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ // Encode into PKCS#8 DER
+ ByteString OSSLDSAPrivateKey::PKCS8Encode()
+ {
+ 	ByteString der;
+-	if (dsa == NULL) createOSSLKey();
+-	if (dsa == NULL) return der;
+-	EVP_PKEY* pkey = EVP_PKEY_new();
+-	if (pkey == NULL) return der;
+-	if (!EVP_PKEY_set1_DSA(pkey, dsa))
+-	{
+-		EVP_PKEY_free(pkey);
+-		return der;
+-	}
+-	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(pkey);
+-	EVP_PKEY_free(pkey);
++	EVP_PKEY* key = getOSSLKey();
++	if (key == NULL) return der;
++	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(key);
+ 	if (p8inf == NULL) return der;
+ 	int len = i2d_PKCS8_PRIV_KEY_INFO(p8inf, NULL);
+ 	if (len < 0)
+@@ -183,74 +130,36 @@
+ // Decode from PKCS#8 BER
+ bool OSSLDSAPrivateKey::PKCS8Decode(const ByteString& ber)
+ {
+-	int len = ber.size();
++	int len = (int) ber.size();
+ 	if (len <= 0) return false;
+ 	const unsigned char* priv = ber.const_byte_str();
+ 	PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &priv, len);
+ 	if (p8 == NULL) return false;
+-	EVP_PKEY* pkey = EVP_PKCS82PKEY(p8);
++	EVP_PKEY* key = EVP_PKCS82PKEY(p8);
+ 	PKCS8_PRIV_KEY_INFO_free(p8);
+-	if (pkey == NULL) return false;
+-	DSA* key = EVP_PKEY_get1_DSA(pkey);
+-	EVP_PKEY_free(pkey);
+ 	if (key == NULL) return false;
++	if (EVP_PKEY_get_base_id(key) != EVP_PKEY_DSA)
++	{
++		EVP_PKEY_free(key);
++		return false;
++	}
+ 	setFromOSSL(key);
+-	DSA_free(key);
++	EVP_PKEY_free(key);
+ 	return true;
+ }
+ 
+ // Retrieve the OpenSSL representation of the key
+-DSA* OSSLDSAPrivateKey::getOSSLKey()
++EVP_PKEY* OSSLDSAPrivateKey::getOSSLKey()
+ {
+-	if (dsa == NULL) createOSSLKey();
++	if (pkey == NULL)
++		pkey = OSSL::byteString2dsaKey(p, q, g, ByteString(), x);
+ 
+-	return dsa;
++	return pkey;
+ }
+ 
+-// Create the OpenSSL representation of the key
+-void OSSLDSAPrivateKey::createOSSLKey()
++// Drop the OpenSSL representation after a component changes
++void OSSLDSAPrivateKey::resetOSSLKey()
+ {
+-	if (dsa != NULL) return;
+-
+-	BN_CTX *ctx = BN_CTX_new();
+-	if (ctx == NULL)
+-	{
+-		ERROR_MSG("Could not create BN_CTX");
+-		return;
+-	}
+-
+-	dsa = DSA_new();
+-	if (dsa == NULL)
+-	{
+-		ERROR_MSG("Could not create DSA object");
+-		return;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		DSA_set_method(dsa, FIPS_dsa_openssl());
+-	else
+-		DSA_set_method(dsa, DSA_OpenSSL());
+-#else
+-	DSA_set_method(dsa, DSA_OpenSSL());
+-#endif
+-
+-#else
+-	DSA_set_method(dsa, DSA_OpenSSL());
+-#endif
+-
+-	BIGNUM* bn_p = OSSL::byteString2bn(p);
+-	BIGNUM* bn_q = OSSL::byteString2bn(q);
+-	BIGNUM* bn_g = OSSL::byteString2bn(g);
+-	BIGNUM* bn_priv_key = OSSL::byteString2bn(x);
+-	BIGNUM* bn_pub_key = BN_new();
+-
+-	BN_mod_exp(bn_pub_key, bn_g, bn_priv_key, bn_p, ctx);
+-	BN_CTX_free(ctx);
+-
+-	DSA_set0_pqg(dsa, bn_p, bn_q, bn_g);
+-	DSA_set0_key(dsa, bn_pub_key, bn_priv_key);
++	EVP_PKEY_free(pkey);
++	pkey = NULL;
+ }
+--- a/src/lib/crypto/OSSLDSAPrivateKey.h
++++ b/src/lib/crypto/OSSLDSAPrivateKey.h
+@@ -35,7 +35,7 @@
+ 
+ #include "config.h"
+ #include "DSAPrivateKey.h"
+-#include <openssl/dsa.h>
++#include <openssl/evp.h>
+ 
+ class OSSLDSAPrivateKey : public DSAPrivateKey
+ {
+@@ -43,7 +43,7 @@
+ 	// Constructors
+ 	OSSLDSAPrivateKey();
+ 
+-	OSSLDSAPrivateKey(const DSA* inDSA);
++	OSSLDSAPrivateKey(const EVP_PKEY* inPKEY);
+ 
+ 	// Destructor
+ 	virtual ~OSSLDSAPrivateKey();
+@@ -69,17 +69,17 @@
+ 	virtual bool PKCS8Decode(const ByteString& ber);
+ 
+ 	// Set from OpenSSL representation
+-	virtual void setFromOSSL(const DSA* inDSA);
++	virtual void setFromOSSL(const EVP_PKEY* inPKEY);
+ 
+ 	// Retrieve the OpenSSL representation of the key
+-	DSA* getOSSLKey();
++	EVP_PKEY* getOSSLKey();
+ 
+ private:
+ 	// The internal OpenSSL representation
+-	DSA* dsa;
++	EVP_PKEY* pkey;
+ 
+-	// Create the OpenSSL representation of the key
+-	void createOSSLKey();
++	// Drop the OpenSSL representation after a component changes
++	void resetOSSLKey();
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLDSAPRIVATEKEY_H
+--- a/src/lib/crypto/OSSLDSAPublicKey.cpp
++++ b/src/lib/crypto/OSSLDSAPublicKey.cpp
+@@ -33,67 +33,39 @@
+ #include "config.h"
+ #include "log.h"
+ #include "OSSLDSAPublicKey.h"
+-#include "OSSLComp.h"
+ #include "OSSLUtil.h"
+-#include <openssl/bn.h>
+-#ifdef WITH_FIPS
+-#include <openssl/fips.h>
+-#endif
++#include <openssl/core_names.h>
+ #include <string.h>
+ 
+ // Constructors
+ OSSLDSAPublicKey::OSSLDSAPublicKey()
+ {
+-	dsa = NULL;
++	pkey = NULL;
+ }
+ 
+-OSSLDSAPublicKey::OSSLDSAPublicKey(const DSA* inDSA)
++OSSLDSAPublicKey::OSSLDSAPublicKey(const EVP_PKEY* inPKEY)
+ {
+-	dsa = NULL;
++	pkey = NULL;
+ 
+-	setFromOSSL(inDSA);
++	setFromOSSL(inPKEY);
+ }
+ 
+ // Destructor
+ OSSLDSAPublicKey::~OSSLDSAPublicKey()
+ {
+-	DSA_free(dsa);
++	EVP_PKEY_free(pkey);
+ }
+ 
+ // The type
+ /*static*/ const char* OSSLDSAPublicKey::type = "OpenSSL DSA Public Key";
+ 
+ // Set from OpenSSL representation
+-void OSSLDSAPublicKey::setFromOSSL(const DSA* inDSA)
++void OSSLDSAPublicKey::setFromOSSL(const EVP_PKEY* inPKEY)
+ {
+-	const BIGNUM* bn_p = NULL;
+-	const BIGNUM* bn_q = NULL;
+-	const BIGNUM* bn_g = NULL;
+-	const BIGNUM* bn_pub_key = NULL;
+-
+-	DSA_get0_pqg(inDSA, &bn_p, &bn_q, &bn_g);
+-	DSA_get0_key(inDSA, &bn_pub_key, NULL);
+-
+-	if (bn_p)
+-	{
+-		ByteString inP = OSSL::bn2ByteString(bn_p);
+-		setP(inP);
+-	}
+-	if (bn_q)
+-	{
+-		ByteString inQ = OSSL::bn2ByteString(bn_q);
+-		setQ(inQ);
+-	}
+-	if (bn_g)
+-	{
+-		ByteString inG = OSSL::bn2ByteString(bn_g);
+-		setG(inG);
+-	}
+-	if (bn_pub_key)
+-	{
+-		ByteString inY = OSSL::bn2ByteString(bn_pub_key);
+-		setY(inY);
+-	}
++	setP(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_P));
++	setQ(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_Q));
++	setG(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_FFC_G));
++	setY(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_PUB_KEY));
+ }
+ 
+ // Check if the key is of the given type
+@@ -107,87 +79,42 @@
+ {
+ 	DSAPublicKey::setP(inP);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ void OSSLDSAPublicKey::setQ(const ByteString& inQ)
+ {
+ 	DSAPublicKey::setQ(inQ);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ void OSSLDSAPublicKey::setG(const ByteString& inG)
+ {
+ 	DSAPublicKey::setG(inG);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ void OSSLDSAPublicKey::setY(const ByteString& inY)
+ {
+ 	DSAPublicKey::setY(inY);
+ 
+-	if (dsa)
+-	{
+-		DSA_free(dsa);
+-		dsa = NULL;
+-	}
++	resetOSSLKey();
+ }
+ 
+ // Retrieve the OpenSSL representation of the key
+-DSA* OSSLDSAPublicKey::getOSSLKey()
++EVP_PKEY* OSSLDSAPublicKey::getOSSLKey()
+ {
+-	if (dsa == NULL) createOSSLKey();
++	if (pkey == NULL)
++		pkey = OSSL::byteString2dsaKey(p, q, g, y, ByteString());
+ 
+-	return dsa;
++	return pkey;
+ }
+ 
+-// Create the OpenSSL representation of the key
+-void OSSLDSAPublicKey::createOSSLKey()
++// Drop the OpenSSL representation after a component changes
++void OSSLDSAPublicKey::resetOSSLKey()
+ {
+-	if (dsa != NULL) return;
+-
+-	dsa = DSA_new();
+-	if (dsa == NULL)
+-	{
+-		ERROR_MSG("Could not create DSA object");
+-		return;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		DSA_set_method(dsa, FIPS_dsa_openssl());
+-	else
+-		DSA_set_method(dsa, DSA_OpenSSL());
+-#else
+-	DSA_set_method(dsa, DSA_OpenSSL());
+-#endif
+-
+-#else
+-	DSA_set_method(dsa, DSA_OpenSSL());
+-#endif
+-
+-	BIGNUM* bn_p = OSSL::byteString2bn(p);
+-	BIGNUM* bn_q = OSSL::byteString2bn(q);
+-	BIGNUM* bn_g = OSSL::byteString2bn(g);
+-	BIGNUM* bn_pub_key = OSSL::byteString2bn(y);
+-
+-	DSA_set0_pqg(dsa, bn_p, bn_q, bn_g);
+-	DSA_set0_key(dsa, bn_pub_key, NULL);
++	EVP_PKEY_free(pkey);
++	pkey = NULL;
+ }
+--- a/src/lib/crypto/OSSLDSAPublicKey.h
++++ b/src/lib/crypto/OSSLDSAPublicKey.h
+@@ -35,7 +35,7 @@
+ 
+ #include "config.h"
+ #include "DSAPublicKey.h"
+-#include <openssl/dsa.h>
++#include <openssl/evp.h>
+ 
+ class OSSLDSAPublicKey : public DSAPublicKey
+ {
+@@ -43,7 +43,7 @@
+ 	// Constructors
+ 	OSSLDSAPublicKey();
+ 
+-	OSSLDSAPublicKey(const DSA* inDSA);
++	OSSLDSAPublicKey(const EVP_PKEY* inPKEY);
+ 
+ 	// Destructor
+ 	virtual ~OSSLDSAPublicKey();
+@@ -61,17 +61,17 @@
+ 	virtual void setY(const ByteString& inY);
+ 
+ 	// Set from OpenSSL representation
+-	virtual void setFromOSSL(const DSA* inDSA);
++	virtual void setFromOSSL(const EVP_PKEY* inPKEY);
+ 
+ 	// Retrieve the OpenSSL representation of the key
+-	DSA* getOSSLKey();
++	EVP_PKEY* getOSSLKey();
+ 
+ private:
+ 	// The internal OpenSSL representation
+-	DSA* dsa;
++	EVP_PKEY* pkey;
+ 
+-	// Create the OpenSSL representation of the key
+-	void createOSSLKey();
++	// Drop the OpenSSL representation after a component changes
++	void resetOSSLKey();
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLDSAPUBLICKEY_H
+--- a/src/lib/crypto/OSSLECDH.cpp
++++ b/src/lib/crypto/OSSLECDH.cpp
+@@ -39,12 +39,9 @@
+ #include "OSSLECKeyPair.h"
+ #include "OSSLUtil.h"
+ #include <algorithm>
+-#include <openssl/ecdh.h>
+-#include <openssl/pem.h>
+ #include <openssl/err.h>
+-#ifdef WITH_FIPS
+-#include <openssl/fips.h>
+-#endif
++#include <openssl/evp.h>
++#include <string.h>
+ 
+ // Signing functions
+ bool OSSLECDH::signInit(PrivateKey* /*privateKey*/, const AsymMech::Type /*mechanism*/,
+@@ -132,24 +129,10 @@
+ 	ECParameters* params = (ECParameters*) parameters;
+ 
+ 	// Generate the key-pair
+-	EC_KEY* eckey = EC_KEY_new();
+-
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Failed to instantiate OpenSSL ECDH object");
+-
+-		return false;
+-	}
+-
+-	EC_GROUP* grp = OSSL::byteString2grp(params->getEC());
+-	EC_KEY_set_group(eckey, grp);
+-	EC_GROUP_free(grp);
+-
+-	if (!EC_KEY_generate_key(eckey))
+-	{
+-		ERROR_MSG("ECDH key generation failed (0x%08X)", ERR_get_error());
+-
+-		EC_KEY_free(eckey);
++	EVP_PKEY* pkey = OSSL::ecGenerate(params->getEC());
++	if (pkey == NULL)
++	{
++		ERROR_MSG("ECDH key generation failed");
+ 
+ 		return false;
+ 	}
+@@ -157,13 +140,13 @@
+ 	// Create an asymmetric key-pair object to return
+ 	OSSLECKeyPair* kp = new OSSLECKeyPair();
+ 
+-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
+-	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
++	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(pkey);
++	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(pkey);
+ 
+ 	*ppKeyPair = kp;
+ 
+ 	// Release the key
+-	EC_KEY_free(eckey);
++	EVP_PKEY_free(pkey);
+ 
+ 	return true;
+ }
+@@ -179,55 +162,44 @@
+ 	}
+ 
+ 	// Get keys
+-	EC_KEY *pub = ((OSSLECPublicKey *)publicKey)->getOSSLKey();
+-	EC_KEY *priv = ((OSSLECPrivateKey *)privateKey)->getOSSLKey();
+-	if (pub == NULL || EC_KEY_get0_public_key(pub) == NULL || priv == NULL)
++	EVP_PKEY* pub = ((OSSLECPublicKey *)publicKey)->getOSSLKey();
++	EVP_PKEY* priv = ((OSSLECPrivateKey *)privateKey)->getOSSLKey();
++	if (pub == NULL || priv == NULL)
+ 	{
+ 		ERROR_MSG("Failed to get OpenSSL ECDH keys");
+ 
+ 		return false;
+ 	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-	{
+-		ECDH_set_method(pub, FIPS_ecdh_openssl());
+-		ECDH_set_method(priv, FIPS_ecdh_openssl());
+-	}
+-	else
+-	{
+-		ECDH_set_method(pub, ECDH_OpenSSL());
+-		ECDH_set_method(priv, ECDH_OpenSSL());
+-	}
+-#else
+-	ECDH_set_method(pub, ECDH_OpenSSL());
+-	ECDH_set_method(priv, ECDH_OpenSSL());
+-#endif
+-
+-#else
+-	EC_KEY_set_method(pub, EC_KEY_OpenSSL());
+-	EC_KEY_set_method(priv, EC_KEY_OpenSSL());
+-#endif
+ 
+ 	// Derive the secret
+ 	ByteString secret, derivedSecret;
+-	int size = ((OSSLECPublicKey *)publicKey)->getOrderLength();
++	size_t size = ((OSSLECPublicKey *)publicKey)->getOrderLength();
++	size_t keySize = 0;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, priv, NULL);
++	bool ok = (size > 0) && (ctx != NULL) &&
++		(EVP_PKEY_derive_init(ctx) > 0) &&
++		(EVP_PKEY_derive_set_peer(ctx, pub) > 0) &&
++		(EVP_PKEY_derive(ctx, NULL, &keySize) > 0) &&
++		(keySize > 0);
++	if (ok)
++	{
++		derivedSecret.wipe(keySize);
++		ok = (EVP_PKEY_derive(ctx, &derivedSecret[0], &keySize) > 0) && (keySize > 0);
++	}
++	EVP_PKEY_CTX_free(ctx);
++	if (!ok)
++	{
++		ERROR_MSG("ECDH key derivation failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		return false;
++	}
++
++	// Fit the secret to the order length: pad on the left, or keep the leading bytes
+ 	secret.wipe(size);
+-	derivedSecret.wipe(size);
+-	int keySize = ECDH_compute_key(&derivedSecret[0], derivedSecret.size(), EC_KEY_get0_public_key(pub), priv, NULL);
+-
+-	if (keySize <= 0)
+-	{
+-		ERROR_MSG("ECDH key derivation failed (0x%08X)", ERR_get_error());
+-
+-		return false;
+-	}
+-
+-	// We compensate that OpenSSL removes leading zeros
+-	memcpy(&secret[0] + size - keySize, &derivedSecret[0], keySize);
++	if (keySize < size)
++		memcpy(&secret[0] + size - keySize, &derivedSecret[0], keySize);
++	else
++		memcpy(&secret[0], &derivedSecret[0], size);
+ 
+ 	*ppSymmetricKey = new SymmetricKey(secret.size() * 8);
+ 	if (*ppSymmetricKey == NULL)
+--- a/src/lib/crypto/OSSLECDSA.cpp
++++ b/src/lib/crypto/OSSLECDSA.cpp
+@@ -41,12 +41,158 @@
+ #include "OSSLUtil.h"
+ #include <algorithm>
+ #include <openssl/ecdsa.h>
+-#include <openssl/pem.h>
+ #include <openssl/err.h>
+-#ifdef WITH_FIPS
+-#include <openssl/fips.h>
+-#endif
++#include <openssl/evp.h>
+ #include <string.h>
++
++// The OpenSSL digest of a hashed ECDSA mechanism, or NULL for plain ECDSA
++static const EVP_MD* mech2md(const AsymMech::Type mechanism)
++{
++	switch (mechanism)
++	{
++		case AsymMech::ECDSA_SHA1:
++			return EVP_sha1();
++		case AsymMech::ECDSA_SHA224:
++			return EVP_sha224();
++		case AsymMech::ECDSA_SHA256:
++			return EVP_sha256();
++		case AsymMech::ECDSA_SHA384:
++			return EVP_sha384();
++		case AsymMech::ECDSA_SHA512:
++			return EVP_sha512();
++		case AsymMech::ECDSA_SHA3_224:
++			return EVP_sha3_224();
++		case AsymMech::ECDSA_SHA3_256:
++			return EVP_sha3_256();
++		case AsymMech::ECDSA_SHA3_384:
++			return EVP_sha3_384();
++		case AsymMech::ECDSA_SHA3_512:
++			return EVP_sha3_512();
++		default:
++			return NULL;
++	}
++}
++
++// Sign a digest and return r and s, each padded to the order length
++static bool ecdsaSign(OSSLECPrivateKey* pk, const ByteString& digest, const EVP_MD* md, ByteString& signature)
++{
++	EVP_PKEY* pkey = pk->getOSSLKey();
++	if (pkey == NULL)
++	{
++		ERROR_MSG("Could not get the OpenSSL private key");
++		return false;
++	}
++	size_t len = pk->getOrderLength();
++	if (len == 0)
++	{
++		ERROR_MSG("Could not get the order length");
++		return false;
++	}
++
++	ByteString der;
++	size_t derLen = 0;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
++	bool ok = (ctx != NULL) &&
++		(EVP_PKEY_sign_init(ctx) > 0) &&
++		(md == NULL || EVP_PKEY_CTX_set_signature_md(ctx, md) > 0) &&
++		(EVP_PKEY_sign(ctx, NULL, &derLen, digest.const_byte_str(), digest.size()) > 0);
++	if (ok)
++	{
++		der.resize(derLen);
++		ok = (EVP_PKEY_sign(ctx, &der[0], &derLen, digest.const_byte_str(), digest.size()) > 0);
++	}
++	EVP_PKEY_CTX_free(ctx);
++	if (!ok)
++	{
++		ERROR_MSG("ECDSA sign failed: %s", ERR_error_string(ERR_get_error(), NULL));
++		return false;
++	}
++
++	// Store the 2 values with padding
++	const unsigned char* p = der.const_byte_str();
++	ECDSA_SIG* sig = d2i_ECDSA_SIG(NULL, &p, (long) derLen);
++	if (sig == NULL)
++	{
++		ERROR_MSG("Could not decode the ECDSA signature");
++		return false;
++	}
++	const BIGNUM* bn_r = NULL;
++	const BIGNUM* bn_s = NULL;
++	ECDSA_SIG_get0(sig, &bn_r, &bn_s);
++	signature.resize(2 * len);
++	ok = (BN_bn2binpad(bn_r, &signature[0], (int) len) == (int) len) &&
++		(BN_bn2binpad(bn_s, &signature[len], (int) len) == (int) len);
++	ECDSA_SIG_free(sig);
++	return ok;
++}
++
++// Verify r and s, each padded to the order length, over a digest
++static bool ecdsaVerify(OSSLECPublicKey* pk, const ByteString& digest, const EVP_MD* md, const ByteString& signature)
++{
++	EVP_PKEY* pkey = pk->getOSSLKey();
++	if (pkey == NULL)
++	{
++		ERROR_MSG("Could not get the OpenSSL public key");
++		return false;
++	}
++	size_t len = pk->getOrderLength();
++	if (len == 0)
++	{
++		ERROR_MSG("Could not get the order length");
++		return false;
++	}
++	if (signature.size() != 2 * len)
++	{
++		ERROR_MSG("Invalid buffer length");
++		return false;
++	}
++	ECDSA_SIG* sig = ECDSA_SIG_new();
++	if (sig == NULL)
++	{
++		ERROR_MSG("Could not create an ECDSA_SIG object");
++		return false;
++	}
++	const unsigned char* s = signature.const_byte_str();
++	BIGNUM* bn_r = BN_bin2bn(s, (int) len, NULL);
++	BIGNUM* bn_s = BN_bin2bn(s + len, (int) len, NULL);
++	if (bn_r == NULL || bn_s == NULL ||
++	    !ECDSA_SIG_set0(sig, bn_r, bn_s))
++	{
++		ERROR_MSG("Could not add data to the ECDSA_SIG object");
++		BN_free(bn_r);
++		BN_free(bn_s);
++		ECDSA_SIG_free(sig);
++		return false;
++	}
++	unsigned char* der = NULL;
++	int derLen = i2d_ECDSA_SIG(sig, &der);
++	ECDSA_SIG_free(sig);
++	if (derLen <= 0)
++	{
++		ERROR_MSG("Could not encode the ECDSA signature");
++		return false;
++	}
++
++	int ret = -1;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
++	if ((ctx != NULL) &&
++	    (EVP_PKEY_verify_init(ctx) > 0) &&
++	    (md == NULL || EVP_PKEY_CTX_set_signature_md(ctx, md) > 0))
++	{
++		ret = EVP_PKEY_verify(ctx, der, derLen, digest.const_byte_str(), digest.size());
++	}
++	EVP_PKEY_CTX_free(ctx);
++	OPENSSL_free(der);
++	if (ret != 1)
++	{
++		if (ret < 0)
++			ERROR_MSG("ECDSA verify failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		return false;
++	}
++
++	return true;
++}
+ 
+ // Constructor
+ OSSLECDSA::OSSLECDSA()
+@@ -117,30 +263,6 @@
+ 	}
+ 
+ 	OSSLECPrivateKey* pk = (OSSLECPrivateKey*) privateKey;
+-	EC_KEY* eckey = pk->getOSSLKey();
+-
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Could not get the OpenSSL private key");
+-
+-		return false;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
+-	else
+-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#else
+-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#endif
+-
+-#else
+-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
+-#endif
+ 
+ 	// Pre-hash the data if necessary
+ 	ByteString prepDataToSign;
+@@ -159,30 +281,7 @@
+ 		delete digest;
+ 	}
+ 
+-
+-	// Perform the signature operation
+-	size_t len = pk->getOrderLength();
+-	if (len == 0)
+-	{
+-		ERROR_MSG("Could not get the order length");
+-		return false;
+-	}
+-	signature.resize(2 * len);
+-	memset(&signature[0], 0, 2 * len);
+-	ECDSA_SIG *sig = ECDSA_do_sign(prepDataToSign.const_byte_str(), prepDataToSign.size(), eckey);
+-	if (sig == NULL)
+-	{
+-		ERROR_MSG("ECDSA sign failed (0x%08X)", ERR_get_error());
+-		return false;
+-	}
+-	// Store the 2 values with padding
+-	const BIGNUM* bn_r = NULL;
+-	const BIGNUM* bn_s = NULL;
+-	ECDSA_SIG_get0(sig, &bn_r, &bn_s);
+-	BN_bn2bin(bn_r, &signature[len - BN_num_bytes(bn_r)]);
+-	BN_bn2bin(bn_s, &signature[2 * len - BN_num_bytes(bn_s)]);
+-	ECDSA_SIG_free(sig);
+-	return true;
++	return ecdsaSign(pk, prepDataToSign, mech2md(mechanism), signature);
+ }
+ 
+ bool OSSLECDSA::signInit(PrivateKey* privateKey, const AsymMech::Type mechanism,
+@@ -288,6 +387,7 @@
+ {
+ 	// Save necessary state before calling super class signFinal
+ 	OSSLECPrivateKey* pk = (OSSLECPrivateKey*) currentPrivateKey;
++	AsymMech::Type mechanism = currentMechanism;
+ 
+ 	if (!AsymmetricAlgorithm::signFinal(signature))
+ 	{
+@@ -306,59 +406,7 @@
+ 		return false;
+ 	}
+ 
+-	// Get the OpenSSL key
+-	EC_KEY* eckey = pk->getOSSLKey();
+-
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Could not get the OpenSSL private key");
+-
+-		return false;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
+-	else
+-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#else
+-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#endif
+-
+-#else
+-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
+-#endif
+-
+-	// Perform the signature operation
+-	size_t len = pk->getOrderLength();
+-	if (len == 0)
+-	{
+-		ERROR_MSG("Could not get the order length");
+-		return false;
+-	}
+-
+-	signature.resize(2 * len);
+-	memset(&signature[0], 0, 2 * len);
+-
+-	ECDSA_SIG* sig = ECDSA_do_sign(hash.const_byte_str(), hash.size(), eckey);
+-	if (sig == NULL)
+-	{
+-		ERROR_MSG("ECDSA sign failed (0x%08X)", ERR_get_error());
+-		return false;
+-	}
+-
+-	// Store the 2 values with padding
+-	const BIGNUM* bn_r = NULL;
+-	const BIGNUM* bn_s = NULL;
+-	ECDSA_SIG_get0(sig, &bn_r, &bn_s);
+-	BN_bn2bin(bn_r, &signature[len - BN_num_bytes(bn_r)]);
+-	BN_bn2bin(bn_s, &signature[2 * len - BN_num_bytes(bn_s)]);
+-	ECDSA_SIG_free(sig);
+-
+-	return true;
++	return ecdsaSign(pk, hash, mech2md(mechanism), signature);
+ }
+ 
+ // Verification functions
+@@ -415,92 +463,25 @@
+ 	}
+ 
+ 	OSSLECPublicKey* pk = (OSSLECPublicKey*) publicKey;
+-	EC_KEY* eckey = pk->getOSSLKey();
+-
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Could not get the OpenSSL public key");
+-
+-		return false;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
+-	else
+-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#else
+-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#endif
+-
+-#else
+-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
+-#endif
+-
+-	// Perform the verify operation
+-	size_t len = pk->getOrderLength();
+-	if (len == 0)
+-	{
+-		ERROR_MSG("Could not get the order length");
+-		return false;
+-	}
+-	if (signature.size() != 2 * len)
+-	{
+-		ERROR_MSG("Invalid buffer length");
+-		return false;
+-	}
+-	ECDSA_SIG* sig = ECDSA_SIG_new();
+-	if (sig == NULL)
+-	{
+-		ERROR_MSG("Could not create an ECDSA_SIG object");
+-		return false;
+-	}
+-	const unsigned char *s = signature.const_byte_str();
+-	BIGNUM* bn_r = BN_bin2bn(s, len, NULL);
+-	BIGNUM* bn_s = BN_bin2bn(s + len, len, NULL);
+-	if (bn_r == NULL || bn_s == NULL ||
+-	    !ECDSA_SIG_set0(sig, bn_r, bn_s))
+-	{
+-		ERROR_MSG("Could not add data to the ECDSA_SIG object");
+-		BN_free(bn_r);
+-		BN_free(bn_s);
+-		ECDSA_SIG_free(sig);
+-		return false;
+-	}
+ 
+ 	// Pre-hash the data if necessary
+-    ByteString prepDataToSign;
+-    if (hash == HashAlgo::Unknown) {
+-        prepDataToSign = originalData;
+-    } else {
+-        HashAlgorithm* digest = CryptoFactory::i()->getHashAlgorithm(hash);
+-
+-        if (!digest->hashInit()
+-                || !digest->hashUpdate(originalData)
+-                || !digest->hashFinal(prepDataToSign))
+-        {
+-            delete digest;
+-			ECDSA_SIG_free(sig);
+-            return false;
+-        }
+-        delete digest;
+-    }
+-
+-	int ret = ECDSA_do_verify(prepDataToSign.const_byte_str(), prepDataToSign.size(), sig, eckey);
+-	if (ret != 1)
+-	{
+-		if (ret < 0)
+-			ERROR_MSG("ECDSA verify failed (0x%08X)", ERR_get_error());
+-
+-		ECDSA_SIG_free(sig);
+-		return false;
+-	}
+-
+-	ECDSA_SIG_free(sig);
+-	return true;
++	ByteString prepDataToSign;
++	if (hash == HashAlgo::Unknown) {
++		prepDataToSign = originalData;
++	} else {
++		HashAlgorithm* digest = CryptoFactory::i()->getHashAlgorithm(hash);
++
++		if (!digest->hashInit()
++				|| !digest->hashUpdate(originalData)
++				|| !digest->hashFinal(prepDataToSign))
++		{
++			delete digest;
++			return false;
++		}
++		delete digest;
++	}
++
++	return ecdsaVerify(pk, prepDataToSign, mech2md(mechanism), signature);
+ }
+ 
+ bool OSSLECDSA::verifyInit(PublicKey* publicKey, const AsymMech::Type mechanism,
+@@ -606,6 +587,7 @@
+ {
+ 	// Save necessary state before calling super class verifyFinal
+ 	OSSLECPublicKey* pk = (OSSLECPublicKey*) currentPublicKey;
++	AsymMech::Type mechanism = currentMechanism;
+ 
+ 	if (!AsymmetricAlgorithm::verifyFinal(signature))
+ 	{
+@@ -624,77 +606,7 @@
+ 		return false;
+ 	}
+ 
+-	// Get the OpenSSL key
+-	EC_KEY* eckey = pk->getOSSLKey();
+-
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Could not get the OpenSSL public key");
+-
+-		return false;
+-	}
+-
+-	// Use the OpenSSL implementation and not any engine
+-#if OPENSSL_VERSION_NUMBER < 0x10100000L || defined(LIBRESSL_VERSION_NUMBER)
+-
+-#ifdef WITH_FIPS
+-	if (FIPS_mode())
+-		ECDSA_set_method(eckey, FIPS_ecdsa_openssl());
+-	else
+-		ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#else
+-	ECDSA_set_method(eckey, ECDSA_OpenSSL());
+-#endif
+-
+-#else
+-	EC_KEY_set_method(eckey, EC_KEY_OpenSSL());
+-#endif
+-
+-	// Perform the verify operation
+-	size_t len = pk->getOrderLength();
+-	if (len == 0)
+-	{
+-		ERROR_MSG("Could not get the order length");
+-		return false;
+-	}
+-	if (signature.size() != 2 * len)
+-	{
+-		ERROR_MSG("Invalid buffer length");
+-		return false;
+-	}
+-
+-	ECDSA_SIG* sig = ECDSA_SIG_new();
+-	if (sig == NULL)
+-	{
+-		ERROR_MSG("Could not create an ECDSA_SIG object");
+-		return false;
+-	}
+-
+-	const unsigned char *s = signature.const_byte_str();
+-	BIGNUM* bn_r = BN_bin2bn(s, len, NULL);
+-	BIGNUM* bn_s = BN_bin2bn(s + len, len, NULL);
+-	if (bn_r == NULL || bn_s == NULL ||
+-	    !ECDSA_SIG_set0(sig, bn_r, bn_s))
+-	{
+-		ERROR_MSG("Could not add data to the ECDSA_SIG object");
+-		BN_free(bn_r);
+-		BN_free(bn_s);
+-		ECDSA_SIG_free(sig);
+-		return false;
+-	}
+-
+-	int ret = ECDSA_do_verify(hash.const_byte_str(), hash.size(), sig, eckey);
+-	if (ret != 1)
+-	{
+-		if (ret < 0)
+-			ERROR_MSG("ECDSA verify failed (0x%08X)", ERR_get_error());
+-
+-		ECDSA_SIG_free(sig);
+-		return false;
+-	}
+-
+-	ECDSA_SIG_free(sig);
+-	return true;
++	return ecdsaVerify(pk, hash, mech2md(mechanism), signature);
+ }
+ 
+ // Encryption functions
+@@ -735,23 +647,10 @@
+ 	ECParameters* params = (ECParameters*) parameters;
+ 
+ 	// Generate the key-pair
+-	EC_KEY* eckey = EC_KEY_new();
+-	if (eckey == NULL)
+-	{
+-		ERROR_MSG("Failed to instantiate OpenSSL ECDSA object");
+-
+-		return false;
+-	}
+-
+-	EC_GROUP* grp = OSSL::byteString2grp(params->getEC());
+-	EC_KEY_set_group(eckey, grp);
+-	EC_GROUP_free(grp);
+-
+-	if (!EC_KEY_generate_key(eckey))
+-	{
+-		ERROR_MSG("ECDSA key generation failed (0x%08X)", ERR_get_error());
+-
+-		EC_KEY_free(eckey);
++	EVP_PKEY* pkey = OSSL::ecGenerate(params->getEC());
++	if (pkey == NULL)
++	{
++		ERROR_MSG("ECDSA key generation failed");
+ 
+ 		return false;
+ 	}
+@@ -759,13 +658,13 @@
+ 	// Create an asymmetric key-pair object to return
+ 	OSSLECKeyPair* kp = new OSSLECKeyPair();
+ 
+-	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(eckey);
+-	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(eckey);
++	((OSSLECPublicKey*) kp->getPublicKey())->setFromOSSL(pkey);
++	((OSSLECPrivateKey*) kp->getPrivateKey())->setFromOSSL(pkey);
+ 
+ 	*ppKeyPair = kp;
+ 
+ 	// Release the key
+-	EC_KEY_free(eckey);
++	EVP_PKEY_free(pkey);
+ 
+ 	return true;
+ }
+--- a/src/lib/crypto/OSSLECPrivateKey.cpp
++++ b/src/lib/crypto/OSSLECPrivateKey.cpp
+@@ -35,32 +35,27 @@
+ #include "log.h"
+ #include "OSSLECPrivateKey.h"
+ #include "OSSLUtil.h"
+-#include <openssl/bn.h>
++#include <openssl/core_names.h>
+ #include <openssl/x509.h>
++#include <string.h>
+ 
+ // Constructors
+ OSSLECPrivateKey::OSSLECPrivateKey()
+ {
+-	eckey = EC_KEY_new();
+-
+-	// For PKCS#8 encoding
+-	EC_KEY_set_enc_flags(eckey, EC_PKEY_NO_PUBKEY);
++	pkey = NULL;
+ }
+ 
+-OSSLECPrivateKey::OSSLECPrivateKey(const EC_KEY* inECKEY)
++OSSLECPrivateKey::OSSLECPrivateKey(const EVP_PKEY* inPKEY)
+ {
+-	eckey = EC_KEY_new();
++	pkey = NULL;
+ 
+-	// For PKCS#8 encoding
+-	EC_KEY_set_enc_flags(eckey, EC_PKEY_NO_PUBKEY);
+-
+-	setFromOSSL(inECKEY);
++	setFromOSSL(inPKEY);
+ }
+ 
+ // Destructor
+ OSSLECPrivateKey::~OSSLECPrivateKey()
+ {
+-	EC_KEY_free(eckey);
++	EVP_PKEY_free(pkey);
+ }
+ 
+ // The type
+@@ -69,39 +64,15 @@
+ // Get the base point order length
+ unsigned long OSSLECPrivateKey::getOrderLength() const
+ {
+-	const EC_GROUP* grp = EC_KEY_get0_group(eckey);
+-	if (grp != NULL)
+-	{
+-		BIGNUM* order = BN_new();
+-		if (order == NULL)
+-			return 0;
+-		if (!EC_GROUP_get_order(grp, order, NULL))
+-		{
+-			BN_clear_free(order);
+-			return 0;
+-		}
+-		unsigned long len = BN_num_bytes(order);
+-		BN_clear_free(order);
+-		return len;
+-	}
+-	return 0;
++	return OSSL::ecOrderLength(ec);
+ }
+ 
+ // Set from OpenSSL representation
+-void OSSLECPrivateKey::setFromOSSL(const EC_KEY* inECKEY)
++void OSSLECPrivateKey::setFromOSSL(const EVP_PKEY* inPKEY)
+ {
+-	const EC_GROUP* grp = EC_KEY_get0_group(inECKEY);
+-	if (grp != NULL)
+-	{
+-		ByteString inEC = OSSL::grp2ByteString(grp);
+-		setEC(inEC);
+-	}
+-	const BIGNUM* pk = EC_KEY_get0_private_key(inECKEY);
+-	if (pk != NULL)
+-	{
+-		ByteString inD = OSSL::bn2ByteString(pk);
+-		setD(inD);
+-	}
++	setEC(OSSL::ecKey2ParamsByteString(inPKEY));
++
++	setD(OSSL::pkeyBnParam(inPKEY, OSSL_PKEY_PARAM_PRIV_KEY));
+ }
+ 
+ // Check if the key is of the given type
+@@ -115,36 +86,24 @@
+ {
+ 	ECPrivateKey::setD(inD);
+ 
+-	BIGNUM* pk = OSSL::byteString2bn(inD);
+-	EC_KEY_set_private_key(eckey, pk);
+-	BN_clear_free(pk);
++	resetOSSLKey();
+ }
+-
+ 
+ // Setters for the EC public key components
+ void OSSLECPrivateKey::setEC(const ByteString& inEC)
+ {
+ 	ECPrivateKey::setEC(inEC);
+ 
+-	EC_GROUP* grp = OSSL::byteString2grp(inEC);
+-	EC_KEY_set_group(eckey, grp);
+-	EC_GROUP_free(grp);
++	resetOSSLKey();
+ }
+ 
+ // Encode into PKCS#8 DER
+ ByteString OSSLECPrivateKey::PKCS8Encode()
+ {
+ 	ByteString der;
+-	if (eckey == NULL) return der;
+-	EVP_PKEY* pkey = EVP_PKEY_new();
+-	if (pkey == NULL) return der;
+-	if (!EVP_PKEY_set1_EC_KEY(pkey, eckey))
+-	{
+-		EVP_PKEY_free(pkey);
+-		return der;
+-	}
+-	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(pkey);
+-	EVP_PKEY_free(pkey);
++	EVP_PKEY* key = getOSSLKey();
++	if (key == NULL) return der;
++	PKCS8_PRIV_KEY_INFO* p8inf = EVP_PKEY2PKCS8(key);
+ 	if (p8inf == NULL) return der;
+ 	int len = i2d_PKCS8_PRIV_KEY_INFO(p8inf, NULL);
+ 	if (len < 0)
+@@ -163,25 +122,37 @@
+ // Decode from PKCS#8 BER
+ bool OSSLECPrivateKey::PKCS8Decode(const ByteString& ber)
+ {
+-	int len = ber.size();
++	int len = (int) ber.size();
+ 	if (len <= 0) return false;
+ 	const unsigned char* priv = ber.const_byte_str();
+ 	PKCS8_PRIV_KEY_INFO* p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &priv, len);
+ 	if (p8 == NULL) return false;
+-	EVP_PKEY* pkey = EVP_PKCS82PKEY(p8);
++	EVP_PKEY* key = EVP_PKCS82PKEY(p8);
+ 	PKCS8_PRIV_KEY_INFO_free(p8);
+-	if (pkey == NULL) return false;
+-	EC_KEY* key = EVP_PKEY_get1_EC_KEY(pkey);
+-	EVP_PKEY_free(pkey);
+ 	if (key == NULL) return false;
++	if (EVP_PKEY_get_base_id(key) != EVP_PKEY_EC)
++	{
++		EVP_PKEY_free(key);
++		return false;
++	}
+ 	setFromOSSL(key);
+-	EC_KEY_free(key);
++	EVP_PKEY_free(key);
+ 	return true;
+ }
+ 
+ // Retrieve the OpenSSL representation of the key
+-EC_KEY* OSSLECPrivateKey::getOSSLKey()
++EVP_PKEY* OSSLECPrivateKey::getOSSLKey()
+ {
+-	return eckey;
++	if (pkey == NULL)
++		pkey = OSSL::byteString2ecKey(ec, ByteString(), d);
++
++	return pkey;
++}
++
++// Drop the OpenSSL representation after a component changes
++void OSSLECPrivateKey::resetOSSLKey()
++{
++	EVP_PKEY_free(pkey);
++	pkey = NULL;
+ }
+ #endif
+--- a/src/lib/crypto/OSSLECPrivateKey.h
++++ b/src/lib/crypto/OSSLECPrivateKey.h
+@@ -35,8 +35,7 @@
+ 
+ #include "config.h"
+ #include "ECPrivateKey.h"
+-#include <openssl/bn.h>
+-#include <openssl/ec.h>
++#include <openssl/evp.h>
+ 
+ class OSSLECPrivateKey : public ECPrivateKey
+ {
+@@ -44,7 +43,7 @@
+ 	// Constructors
+ 	OSSLECPrivateKey();
+ 
+-	OSSLECPrivateKey(const EC_KEY* inECKEY);
++	OSSLECPrivateKey(const EVP_PKEY* inPKEY);
+ 
+ 	// Destructor
+ 	virtual ~OSSLECPrivateKey();
+@@ -71,14 +70,17 @@
+ 	virtual bool PKCS8Decode(const ByteString& ber);
+ 
+ 	// Set from OpenSSL representation
+-	virtual void setFromOSSL(const EC_KEY* inECKEY);
++	virtual void setFromOSSL(const EVP_PKEY* inPKEY);
+ 
+ 	// Retrieve the OpenSSL representation of the key
+-	EC_KEY* getOSSLKey();
++	EVP_PKEY* getOSSLKey();
+ 
+ private:
+-	// The internal OpenSSL representation
+-	EC_KEY* eckey;
++	// The internal OpenSSL representation, built on first use
++	EVP_PKEY* pkey;
++
++	// Drop the OpenSSL representation after a component changes
++	void resetOSSLKey();
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLECPRIVATEKEY_H
+--- a/src/lib/crypto/OSSLECPublicKey.cpp
++++ b/src/lib/crypto/OSSLECPublicKey.cpp
+@@ -35,26 +35,25 @@
+ #include "log.h"
+ #include "OSSLECPublicKey.h"
+ #include "OSSLUtil.h"
+-#include <openssl/bn.h>
+ #include <string.h>
+ 
+ // Constructors
+ OSSLECPublicKey::OSSLECPublicKey()
+ {
+-	eckey = EC_KEY_new();
++	pkey = NULL;
+ }
+ 
+-OSSLECPublicKey::OSSLECPublicKey(const EC_KEY* inECKEY)
++OSSLECPublicKey::OSSLECPublicKey(const EVP_PKEY* inPKEY)
+ {
+-	eckey = EC_KEY_new();
++	pkey = NULL;
+ 
+-	setFromOSSL(inECKEY);
++	setFromOSSL(inPKEY);
+ }
+ 
+ // Destructor
+ OSSLECPublicKey::~OSSLECPublicKey()
+ {
+-	EC_KEY_free(eckey);
++	EVP_PKEY_free(pkey);
+ }
+ 
+ // The type
+@@ -63,39 +62,14 @@
+ // Get the base point order length
+ unsigned long OSSLECPublicKey::getOrderLength() const
+ {
+-	const EC_GROUP* grp = EC_KEY_get0_group(eckey);
+-	if (grp != NULL)
+-	{
+-		BIGNUM* order = BN_new();
+-		if (order == NULL)
+-			return 0;
+-		if (!EC_GROUP_get_order(grp, order, NULL))
+-		{
+-			BN_clear_free(order);
+-			return 0;
+-		}
+-		unsigned long len = BN_num_bytes(order);
+-		BN_clear_free(order);
+-		return len;
+-	}
+-	return 0;
++	return OSSL::ecOrderLength(ec);
+ }
+ 
+ // Set from OpenSSL representation
+-void OSSLECPublicKey::setFromOSSL(const EC_KEY* inECKEY)
++void OSSLECPublicKey::setFromOSSL(const EVP_PKEY* inPKEY)
+ {
+-	const EC_GROUP* grp = EC_KEY_get0_group(inECKEY);
+-	if (grp != NULL)
+-	{
+-		ByteString inEC = OSSL::grp2ByteString(grp);
+-		setEC(inEC);
+-	}
+-	const EC_POINT* pub = EC_KEY_get0_public_key(inECKEY);
+-	if (pub != NULL && grp != NULL)
+-	{
+-		ByteString inQ = OSSL::pt2ByteString(pub, grp);
+-		setQ(inQ);
+-	}
++	setEC(OSSL::ecKey2ParamsByteString(inPKEY));
++	setQ(OSSL::ecKey2PointByteString(inPKEY));
+ }
+ 
+ // Check if the key is of the given type
+@@ -109,23 +83,29 @@
+ {
+ 	ECPublicKey::setEC(inEC);
+ 
+-	EC_GROUP* grp = OSSL::byteString2grp(inEC);
+-	EC_KEY_set_group(eckey, grp);
+-	EC_GROUP_free(grp);
++	resetOSSLKey();
+ }
+ 
+ void OSSLECPublicKey::setQ(const ByteString& inQ)
+ {
+ 	ECPublicKey::setQ(inQ);
+ 
+-	EC_POINT* pub = OSSL::byteString2pt(inQ, EC_KEY_get0_group(eckey));
+-	EC_KEY_set_public_key(eckey, pub);
+-	EC_POINT_free(pub);
++	resetOSSLKey();
+ }
+ 
+ // Retrieve the OpenSSL representation of the key
+-EC_KEY* OSSLECPublicKey::getOSSLKey()
++EVP_PKEY* OSSLECPublicKey::getOSSLKey()
+ {
+-	return eckey;
++	if (pkey == NULL)
++		pkey = OSSL::byteString2ecKey(ec, q, ByteString());
++
++	return pkey;
++}
++
++// Drop the OpenSSL representation after a component changes
++void OSSLECPublicKey::resetOSSLKey()
++{
++	EVP_PKEY_free(pkey);
++	pkey = NULL;
+ }
+ #endif
+--- a/src/lib/crypto/OSSLECPublicKey.h
++++ b/src/lib/crypto/OSSLECPublicKey.h
+@@ -35,7 +35,7 @@
+ 
+ #include "config.h"
+ #include "ECPublicKey.h"
+-#include <openssl/ec.h>
++#include <openssl/evp.h>
+ 
+ class OSSLECPublicKey : public ECPublicKey
+ {
+@@ -43,7 +43,7 @@
+ 	// Constructors
+ 	OSSLECPublicKey();
+ 
+-	OSSLECPublicKey(const EC_KEY* inECKEY);
++	OSSLECPublicKey(const EVP_PKEY* inPKEY);
+ 
+ 	// Destructor
+ 	virtual ~OSSLECPublicKey();
+@@ -62,14 +62,17 @@
+ 	virtual void setQ(const ByteString& inQ);
+ 
+ 	// Set from OpenSSL representation
+-	virtual void setFromOSSL(const EC_KEY* inECKEY);
++	virtual void setFromOSSL(const EVP_PKEY* inPKEY);
+ 
+ 	// Retrieve the OpenSSL representation of the key
+-	EC_KEY* getOSSLKey();
++	EVP_PKEY* getOSSLKey();
+ 
+ private:
+-	// The internal OpenSSL representation
+-	EC_KEY* eckey;
++	// The internal OpenSSL representation, built on first use
++	EVP_PKEY* pkey;
++
++	// Drop the OpenSSL representation after a component changes
++	void resetOSSLKey();
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLDSAPUBLICKEY_H
+--- a/src/lib/crypto/OSSLEVPCMacAlgorithm.cpp
++++ b/src/lib/crypto/OSSLEVPCMacAlgorithm.cpp
+@@ -35,13 +35,16 @@
+ #include "config.h"
+ #include "OSSLEVPCMacAlgorithm.h"
+ #include "OSSLComp.h"
++#include "OSSLUtil.h"
++#include <openssl/core_names.h>
++#include <openssl/crypto.h>
+ #include <openssl/err.h>
+ 
+ // Destructor
+ OSSLEVPCMacAlgorithm::~OSSLEVPCMacAlgorithm()
+ {
+ 	if (curCTX != NULL)
+-		CMAC_CTX_free(curCTX);
++		EVP_MAC_CTX_free(curCTX);
+ }
+ 
+ // Signing functions
+@@ -66,20 +69,20 @@
+ 	}
+ 
+ 	// Initialize the context
+-	curCTX = CMAC_CTX_new();
++	curCTX = OSSL::newMacCtx("CMAC", OSSL_MAC_PARAM_CIPHER, EVP_CIPHER_get0_name(cipher));
+ 	if (curCTX == NULL)
+ 	{
+-		ERROR_MSG("Failed to allocate space for CMAC_CTX");
++		ERROR_MSG("Failed to create the CMAC context");
+ 
+ 		return false;
+ 	}
+ 
+ 	// Initialize EVP signing
+-	if (!CMAC_Init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), cipher, NULL))
+-	{
+-		ERROR_MSG("CMAC_Init failed: %s", ERR_error_string(ERR_get_error(), NULL));
+-
+-		CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), NULL))
++	{
++		ERROR_MSG("CMAC init failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -100,11 +103,11 @@
+ 
+ 	if (dataToSign.size() == 0) return true;
+ 
+-	if (!CMAC_Update(curCTX, dataToSign.const_byte_str(), dataToSign.size()))
+-	{
+-		ERROR_MSG("CMAC_Update failed");
+-
+-		CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_update(curCTX, dataToSign.const_byte_str(), dataToSign.size()))
++	{
++		ERROR_MSG("CMAC update failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -126,11 +129,11 @@
+ 	size_t outLen = getMacSize();
+ 	signature.resize(outLen);
+ 
+-	if (!CMAC_Final(curCTX, &signature[0], &outLen))
+-	{
+-		ERROR_MSG("CMAC_Final failed");
+-
+-		CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_final(curCTX, &signature[0], &outLen, signature.size()))
++	{
++		ERROR_MSG("CMAC final failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		return false;
+@@ -138,7 +141,7 @@
+ 
+ 	signature.resize(outLen);
+ 
+-	CMAC_CTX_free(curCTX);
++	EVP_MAC_CTX_free(curCTX);
+ 	curCTX = NULL;
+ 
+ 	return true;
+@@ -166,20 +169,20 @@
+ 	}
+ 
+ 	// Initialize the context
+-	curCTX = CMAC_CTX_new();
++	curCTX = OSSL::newMacCtx("CMAC", OSSL_MAC_PARAM_CIPHER, EVP_CIPHER_get0_name(cipher));
+ 	if (curCTX == NULL)
+ 	{
+-		ERROR_MSG("Failed to allocate space for CMAC_CTX");
++		ERROR_MSG("Failed to create the CMAC context");
+ 
+ 		return false;
+ 	}
+ 
+ 	// Initialize EVP signing
+-	if (!CMAC_Init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), cipher, NULL))
+-	{
+-		ERROR_MSG("CMAC_Init failed: %s", ERR_error_string(ERR_get_error(), NULL));
+-
+-		CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), NULL))
++	{
++		ERROR_MSG("CMAC init failed: %s", ERR_error_string(ERR_get_error(), NULL));
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -200,11 +203,11 @@
+ 
+ 	if (originalData.size() == 0) return true;
+ 
+-	if (!CMAC_Update(curCTX, originalData.const_byte_str(), originalData.size()))
+-	{
+-		ERROR_MSG("CMAC_Update failed");
+-
+-		CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_update(curCTX, originalData.const_byte_str(), originalData.size()))
++	{
++		ERROR_MSG("CMAC update failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -227,18 +230,19 @@
+ 	size_t outLen = getMacSize();
+ 	macResult.resize(outLen);
+ 
+-	if (!CMAC_Final(curCTX, &macResult[0], &outLen))
+-	{
+-		ERROR_MSG("CMAC_Final failed");
+-
+-		CMAC_CTX_free(curCTX);
+-		curCTX = NULL;
+-
+-		return false;
+-	}
+-
+-	CMAC_CTX_free(curCTX);
++	if (!EVP_MAC_final(curCTX, &macResult[0], &outLen, macResult.size()))
++	{
++		ERROR_MSG("CMAC final failed");
++
++		EVP_MAC_CTX_free(curCTX);
++		curCTX = NULL;
++
++		return false;
++	}
++
++	EVP_MAC_CTX_free(curCTX);
+ 	curCTX = NULL;
+ 
+-	return macResult == signature;
+-}
++	return (macResult.size() == signature.size()) &&
++		(CRYPTO_memcmp(macResult.const_byte_str(), signature.const_byte_str(), signature.size()) == 0);
++}
+--- a/src/lib/crypto/OSSLEVPCMacAlgorithm.h
++++ b/src/lib/crypto/OSSLEVPCMacAlgorithm.h
+@@ -38,7 +38,6 @@
+ #include "SymmetricKey.h"
+ #include "MacAlgorithm.h"
+ #include <openssl/evp.h>
+-#include <openssl/cmac.h>
+ 
+ class OSSLEVPCMacAlgorithm : public MacAlgorithm
+ {
+@@ -70,7 +69,7 @@
+ 
+ private:
+ 	// The current context
+-	CMAC_CTX* curCTX;
++	EVP_MAC_CTX* curCTX;
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLEVPCMACALGORITHM_H
+--- a/src/lib/crypto/OSSLEVPMacAlgorithm.cpp
++++ b/src/lib/crypto/OSSLEVPMacAlgorithm.cpp
+@@ -35,11 +35,14 @@
+ #include "config.h"
+ #include "OSSLEVPMacAlgorithm.h"
+ #include "OSSLComp.h"
++#include "OSSLUtil.h"
++#include <openssl/core_names.h>
++#include <openssl/crypto.h>
+ 
+ // Destructor
+ OSSLEVPMacAlgorithm::~OSSLEVPMacAlgorithm()
+ {
+-	HMAC_CTX_free(curCTX);
++	EVP_MAC_CTX_free(curCTX);
+ }
+ 
+ // Signing functions
+@@ -52,20 +55,20 @@
+ 	}
+ 
+ 	// Initialize the context
+-	curCTX = HMAC_CTX_new();
++	curCTX = OSSL::newMacCtx("HMAC", OSSL_MAC_PARAM_DIGEST, EVP_MD_get0_name(getEVPHash()));
+ 	if (curCTX == NULL)
+ 	{
+-		ERROR_MSG("Failed to allocate space for HMAC_CTX");
++		ERROR_MSG("Failed to create the HMAC context");
+ 
+ 		return false;
+ 	}
+ 
+ 	// Initialize EVP signing
+-	if (!HMAC_Init_ex(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), getEVPHash(), NULL))
+-	{
+-		ERROR_MSG("HMAC_Init failed");
+-
+-		HMAC_CTX_free(curCTX);
++	if (!EVP_MAC_init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), NULL))
++	{
++		ERROR_MSG("HMAC init failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -87,11 +90,11 @@
+ 	// The GOST implementation in OpenSSL will segfault if we update with zero length.
+ 	if (dataToSign.size() == 0) return true;
+ 
+-	if (!HMAC_Update(curCTX, dataToSign.const_byte_str(), dataToSign.size()))
+-	{
+-		ERROR_MSG("HMAC_Update failed");
+-
+-		HMAC_CTX_free(curCTX);
++	if (!EVP_MAC_update(curCTX, dataToSign.const_byte_str(), dataToSign.size()))
++	{
++		ERROR_MSG("HMAC update failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -111,13 +114,13 @@
+ 	}
+ 
+ 	signature.resize(EVP_MD_size(getEVPHash()));
+-	unsigned int outLen = signature.size();
+-
+-	if (!HMAC_Final(curCTX, &signature[0], &outLen))
+-	{
+-		ERROR_MSG("HMAC_Final failed");
+-
+-		HMAC_CTX_free(curCTX);
++	size_t outLen = 0;
++
++	if (!EVP_MAC_final(curCTX, &signature[0], &outLen, signature.size()))
++	{
++		ERROR_MSG("HMAC final failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		return false;
+@@ -125,7 +128,7 @@
+ 
+ 	signature.resize(outLen);
+ 
+-	HMAC_CTX_free(curCTX);
++	EVP_MAC_CTX_free(curCTX);
+ 	curCTX = NULL;
+ 
+ 	return true;
+@@ -141,20 +144,20 @@
+ 	}
+ 
+ 	// Initialize the context
+-	curCTX = HMAC_CTX_new();
++	curCTX = OSSL::newMacCtx("HMAC", OSSL_MAC_PARAM_DIGEST, EVP_MD_get0_name(getEVPHash()));
+ 	if (curCTX == NULL)
+ 	{
+-		ERROR_MSG("Failed to allocate space for HMAC_CTX");
++		ERROR_MSG("Failed to create the HMAC context");
+ 
+ 		return false;
+ 	}
+ 
+ 	// Initialize EVP signing
+-	if (!HMAC_Init_ex(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), getEVPHash(), NULL))
+-	{
+-		ERROR_MSG("HMAC_Init failed");
+-
+-		HMAC_CTX_free(curCTX);
++	if (!EVP_MAC_init(curCTX, key->getKeyBits().const_byte_str(), key->getKeyBits().size(), NULL))
++	{
++		ERROR_MSG("HMAC init failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -176,11 +179,11 @@
+ 	// The GOST implementation in OpenSSL will segfault if we update with zero length.
+ 	if (originalData.size() == 0) return true;
+ 
+-	if (!HMAC_Update(curCTX, originalData.const_byte_str(), originalData.size()))
+-	{
+-		ERROR_MSG("HMAC_Update failed");
+-
+-		HMAC_CTX_free(curCTX);
++	if (!EVP_MAC_update(curCTX, originalData.const_byte_str(), originalData.size()))
++	{
++		ERROR_MSG("HMAC update failed");
++
++		EVP_MAC_CTX_free(curCTX);
+ 		curCTX = NULL;
+ 
+ 		ByteString dummy;
+@@ -200,21 +203,23 @@
+ 	}
+ 
+ 	ByteString macResult;
+-	unsigned int outLen = EVP_MD_size(getEVPHash());
++	size_t outLen = 0;
++	macResult.resize(EVP_MD_size(getEVPHash()));
++
++	if (!EVP_MAC_final(curCTX, &macResult[0], &outLen, macResult.size()))
++	{
++		ERROR_MSG("HMAC final failed");
++
++		EVP_MAC_CTX_free(curCTX);
++		curCTX = NULL;
++
++		return false;
++	}
++
++	EVP_MAC_CTX_free(curCTX);
++	curCTX = NULL;
+ 	macResult.resize(outLen);
+ 
+-	if (!HMAC_Final(curCTX, &macResult[0], &outLen))
+-	{
+-		ERROR_MSG("HMAC_Final failed");
+-
+-		HMAC_CTX_free(curCTX);
+-		curCTX = NULL;
+-
+-		return false;
+-	}
+-
+-	HMAC_CTX_free(curCTX);
+-	curCTX = NULL;
+-
+-	return macResult == signature;
+-}
++	return (macResult.size() == signature.size()) &&
++		(CRYPTO_memcmp(macResult.const_byte_str(), signature.const_byte_str(), signature.size()) == 0);
++}
+--- a/src/lib/crypto/OSSLEVPMacAlgorithm.h
++++ b/src/lib/crypto/OSSLEVPMacAlgorithm.h
+@@ -38,7 +38,6 @@
+ #include "SymmetricKey.h"
+ #include "MacAlgorithm.h"
+ #include <openssl/evp.h>
+-#include <openssl/hmac.h>
+ 
+ class OSSLEVPMacAlgorithm : public MacAlgorithm
+ {
+@@ -70,7 +69,7 @@
+ 
+ private:
+ 	// The current context
+-	HMAC_CTX* curCTX;
++	EVP_MAC_CTX* curCTX;
+ };
+ 
+ #endif // !_SOFTHSM_V2_OSSLEVPMACALGORITHM_H
+--- a/src/lib/crypto/OSSLUtil.cpp
++++ b/src/lib/crypto/OSSLUtil.cpp
+@@ -48,8 +48,12 @@
+ #endif
+ 
+ #include <openssl/asn1.h>
++#include <openssl/core_names.h>
+ #include <openssl/evp.h>
+ #include <openssl/err.h>
++#include <openssl/param_build.h>
++#include <openssl/x509.h>
++#include <string.h>
+ 
+ 
+ #ifdef WITH_SLH_DSA
+@@ -106,61 +110,208 @@
+ 	return BN_bin2bn(byteString.const_byte_str(), byteString.size(), NULL);
+ }
+ 
++// Create a provider MAC context, such as HMAC with a digest or CMAC with a cipher
++EVP_MAC_CTX* OSSL::newMacCtx(const char* mac, const char* paramName, const char* paramValue)
++{
++	if (paramValue == NULL)
++		return NULL;
++	EVP_MAC* evpMac = EVP_MAC_fetch(NULL, mac, NULL);
++	EVP_MAC_CTX* ctx = (evpMac != NULL) ? EVP_MAC_CTX_new(evpMac) : NULL;
++	EVP_MAC_free(evpMac);
++	if (ctx == NULL)
++		return NULL;
++	OSSL_PARAM params[2];
++	params[0] = OSSL_PARAM_construct_utf8_string(paramName, const_cast<char*>(paramValue), 0);
++	params[1] = OSSL_PARAM_construct_end();
++	if (!EVP_MAC_CTX_set_params(ctx, params))
++	{
++		ERROR_MSG("Could not set up the %s context: %s", mac, ERR_error_string(ERR_get_error(), NULL));
++		EVP_MAC_CTX_free(ctx);
++		return NULL;
++	}
++	return ctx;
++}
++
++// Read one BIGNUM parameter of a key; empty when the key has none
++ByteString OSSL::pkeyBnParam(const EVP_PKEY* pkey, const char* name)
++{
++	ByteString rv;
++	BIGNUM* bn = NULL;
++	if (EVP_PKEY_get_bn_param(pkey, name, &bn))
++		rv = bn2ByteString(bn);
++	BN_clear_free(bn);
++	return rv;
++}
++
++// Build a DSA key from its domain parameters, the public value y and the
++// private value x; y and x may be empty
++EVP_PKEY* OSSL::byteString2dsaKey(const ByteString& p, const ByteString& q, const ByteString& g,
++				  const ByteString& y, const ByteString& x)
++{
++	BIGNUM* bn_p = byteString2bn(p);
++	BIGNUM* bn_q = byteString2bn(q);
++	BIGNUM* bn_g = byteString2bn(g);
++	BIGNUM* bn_y = (y.size() > 0) ? byteString2bn(y) : NULL;
++	BIGNUM* bn_x = (x.size() > 0) ? byteString2bn(x) : NULL;
++	int selection = EVP_PKEY_KEY_PARAMETERS;
++	if (bn_y != NULL) selection |= EVP_PKEY_PUBLIC_KEY;
++	if (bn_x != NULL) selection |= EVP_PKEY_PRIVATE_KEY;
++
++	OSSL_PARAM_BLD* bld = OSSL_PARAM_BLD_new();
++	OSSL_PARAM* params = NULL;
++	if ((bld != NULL) && (bn_p != NULL) && (bn_q != NULL) && (bn_g != NULL) &&
++	    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_FFC_P, bn_p) &&
++	    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_FFC_Q, bn_q) &&
++	    OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_FFC_G, bn_g) &&
++	    ((bn_y == NULL) || OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PUB_KEY, bn_y)) &&
++	    ((bn_x == NULL) || OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, bn_x)))
++	{
++		params = OSSL_PARAM_BLD_to_param(bld);
++	}
++	OSSL_PARAM_BLD_free(bld);
++	BN_free(bn_p);
++	BN_free(bn_q);
++	BN_free(bn_g);
++	BN_free(bn_y);
++	BN_clear_free(bn_x);
++
++	EVP_PKEY* pkey = NULL;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "DSA", NULL);
++	if (params == NULL || ctx == NULL ||
++	    EVP_PKEY_fromdata_init(ctx) <= 0 ||
++	    EVP_PKEY_fromdata(ctx, &pkey, selection, params) <= 0)
++	{
++		ERROR_MSG("Could not build the DSA key: %s", ERR_error_string(ERR_get_error(), NULL));
++		pkey = NULL;
++	}
++	EVP_PKEY_CTX_free(ctx);
++	OSSL_PARAM* priv = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PRIV_KEY);
++	if (priv != NULL)
++		OPENSSL_cleanse(priv->data, priv->data_size);
++	OSSL_PARAM_free(params);
++	return pkey;
++}
++
+ #ifdef WITH_ECC
+-// Convert an OpenSSL EC GROUP to a ByteString
+-ByteString OSSL::grp2ByteString(const EC_GROUP* grp)
++// Build an EC key from DER domain parameters, a DER public point and
++// a private value; the point and the private value may be empty
++EVP_PKEY* OSSL::byteString2ecKey(const ByteString& ec, const ByteString& q, const ByteString& d)
++{
++	// Parse the domain parameters: a named curve or explicit parameters
++	const unsigned char* p = ec.const_byte_str();
++	EVP_PKEY* domain = d2i_KeyParams(EVP_PKEY_EC, NULL, &p, (long) ec.size());
++	OSSL_PARAM* domainParams = NULL;
++	if (domain == NULL || EVP_PKEY_todata(domain, EVP_PKEY_KEY_PARAMETERS, &domainParams) <= 0)
++	{
++		ERROR_MSG("Could not decode the EC domain parameters");
++		EVP_PKEY_free(domain);
++		return NULL;
++	}
++	EVP_PKEY_free(domain);
++
++	int selection = EVP_PKEY_KEY_PARAMETERS;
++	OSSL_PARAM_BLD* bld = OSSL_PARAM_BLD_new();
++	bool ok = (bld != NULL);
++	ByteString raw;
++	BIGNUM* bn_d = NULL;
++	if (ok && q.size() > 0)
++	{
++		raw = DERUTIL::octet2Raw(q);
++		ok = (raw.size() > 0) &&
++			OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, raw.const_byte_str(), raw.size());
++		selection |= EVP_PKEY_PUBLIC_KEY;
++	}
++	if (ok && d.size() > 0)
++	{
++		bn_d = byteString2bn(d);
++		ok = (bn_d != NULL) && OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, bn_d);
++		selection |= EVP_PKEY_PRIVATE_KEY;
++		// A private key without its point leaves the point out of PKCS#8
++		if (ok && q.size() == 0)
++			ok = OSSL_PARAM_BLD_push_int(bld, OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC, 0);
++	}
++	OSSL_PARAM* keyParams = ok ? OSSL_PARAM_BLD_to_param(bld) : NULL;
++	OSSL_PARAM_BLD_free(bld);
++	BN_clear_free(bn_d);
++	OSSL_PARAM* params = (keyParams != NULL) ? OSSL_PARAM_merge(domainParams, keyParams) : NULL;
++
++	EVP_PKEY* pkey = NULL;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
++	if (params == NULL || ctx == NULL ||
++	    EVP_PKEY_fromdata_init(ctx) <= 0 ||
++	    EVP_PKEY_fromdata(ctx, &pkey, selection, params) <= 0)
++	{
++		ERROR_MSG("Could not build the EC key: %s", ERR_error_string(ERR_get_error(), NULL));
++		pkey = NULL;
++	}
++	EVP_PKEY_CTX_free(ctx);
++	OSSL_PARAM_free(params);
++	OSSL_PARAM* priv = OSSL_PARAM_locate(keyParams, OSSL_PKEY_PARAM_PRIV_KEY);
++	if (priv != NULL)
++		OPENSSL_cleanse(priv->data, priv->data_size);
++	OSSL_PARAM_free(keyParams);
++	OSSL_PARAM_free(domainParams);
++	return pkey;
++}
++
++// Get the DER domain parameters of an EC key
++ByteString OSSL::ecKey2ParamsByteString(const EVP_PKEY* pkey)
+ {
+ 	ByteString rv;
+-
+-	if (grp != NULL)
+-	{
+-		rv.resize(i2d_ECPKParameters(grp, NULL));
+-		unsigned char *p = &rv[0];
+-		i2d_ECPKParameters(grp, &p);
+-	}
+-
++	unsigned char* der = NULL;
++	int len = i2d_KeyParams(pkey, &der);
++	if (len > 0)
++	{
++		rv.resize(len);
++		memcpy(&rv[0], der, len);
++	}
++	OPENSSL_free(der);
+ 	return rv;
+ }
+ 
+-// Convert a ByteString to an OpenSSL EC GROUP
+-EC_GROUP* OSSL::byteString2grp(const ByteString& byteString)
+-{
+-	const unsigned char *p = byteString.const_byte_str();
+-	return d2i_ECPKParameters(NULL, &p, byteString.size());
+-}
+-
+-// POINT_CONVERSION_UNCOMPRESSED		0x04
+-
+-// Convert an OpenSSL EC POINT in the given EC GROUP to a ByteString
+-ByteString OSSL::pt2ByteString(const EC_POINT* pt, const EC_GROUP* grp)
++// Get the public point of an EC key as a DER octet string
++ByteString OSSL::ecKey2PointByteString(const EVP_PKEY* pkey)
+ {
+ 	ByteString raw;
+-
+-	if (pt == NULL || grp == NULL)
++	size_t len = 0;
++	if (!EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &len) || len == 0)
+ 		return raw;
+-
+-	size_t len = EC_POINT_point2oct(grp, pt, POINT_CONVERSION_UNCOMPRESSED, NULL, 0, NULL);
+ 	raw.resize(len);
+-	EC_POINT_point2oct(grp, pt, POINT_CONVERSION_UNCOMPRESSED, &raw[0], len, NULL);
+-
++	if (!EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY, &raw[0], len, &len))
++		return ByteString();
++	raw.resize(len);
+ 	return DERUTIL::raw2Octet(raw);
+ }
+ 
+-// Convert a ByteString to an OpenSSL EC POINT in the given EC GROUP
+-EC_POINT* OSSL::byteString2pt(const ByteString& byteString, const EC_GROUP* grp)
+-{
+-	ByteString raw = DERUTIL::octet2Raw(byteString);
+-	size_t len = raw.size();
+-	if (len == 0) return NULL;
+-
+-	EC_POINT* pt = EC_POINT_new(grp);
+-	if (!EC_POINT_oct2point(grp, pt, &raw[0], len, NULL))
+-	{
+-		ERROR_MSG("EC_POINT_oct2point failed: %s", ERR_error_string(ERR_get_error(), NULL));
+-		EC_POINT_free(pt);
++// Get the length in bytes of the base point order of DER domain parameters
++unsigned long OSSL::ecOrderLength(const ByteString& ec)
++{
++	EVP_PKEY* domain = byteString2ecKey(ec, ByteString(), ByteString());
++	BIGNUM* order = NULL;
++	unsigned long len = 0;
++	if (domain != NULL && EVP_PKEY_get_bn_param(domain, OSSL_PKEY_PARAM_EC_ORDER, &order))
++		len = BN_num_bytes(order);
++	BN_free(order);
++	EVP_PKEY_free(domain);
++	return len;
++}
++
++// Generate an EC key pair on DER domain parameters
++EVP_PKEY* OSSL::ecGenerate(const ByteString& ec)
++{
++	EVP_PKEY* domain = byteString2ecKey(ec, ByteString(), ByteString());
++	if (domain == NULL)
+ 		return NULL;
+-	}
+-	return pt;
++	EVP_PKEY* pkey = NULL;
++	EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_from_pkey(NULL, domain, NULL);
++	if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0 || EVP_PKEY_generate(ctx, &pkey) <= 0)
++	{
++		ERROR_MSG("EC key generation failed: %s", ERR_error_string(ERR_get_error(), NULL));
++		pkey = NULL;
++	}
++	EVP_PKEY_CTX_free(ctx);
++	EVP_PKEY_free(domain);
++	return pkey;
+ }
+ #endif
+ 
+--- a/src/lib/crypto/OSSLUtil.h
++++ b/src/lib/crypto/OSSLUtil.h
+@@ -36,9 +36,7 @@
+ #include "config.h"
+ #include "ByteString.h"
+ #include <openssl/bn.h>
+-#ifdef WITH_ECC
+-#include <openssl/ec.h>
+-#endif
++#include <openssl/evp.h>
+ #ifdef WITH_EDDSA
+ #include <openssl/objects.h>
+ #endif
+@@ -51,18 +49,33 @@
+ 	// Convert a ByteString to an OpenSSL BIGNUM
+ 	BIGNUM* byteString2bn(const ByteString& byteString);
+ 
++	// Create a provider MAC context, such as HMAC with a digest or CMAC with a cipher
++	EVP_MAC_CTX* newMacCtx(const char* mac, const char* paramName, const char* paramValue);
++
++	// Read one BIGNUM parameter of a key; empty when the key has none
++	ByteString pkeyBnParam(const EVP_PKEY* pkey, const char* name);
++
++	// Build a DSA key from its domain parameters, the public value y and the
++	// private value x; y and x may be empty
++	EVP_PKEY* byteString2dsaKey(const ByteString& p, const ByteString& q, const ByteString& g,
++				    const ByteString& y, const ByteString& x);
++
+ #ifdef WITH_ECC
+-	// Convert an OpenSSL EC GROUP to a ByteString
+-	ByteString grp2ByteString(const EC_GROUP* grp);
++	// Build an EC key from DER domain parameters, a DER public point and
++	// a private value; the point and the private value may be empty
++	EVP_PKEY* byteString2ecKey(const ByteString& ec, const ByteString& q, const ByteString& d);
+ 
+-	// Convert a ByteString to an OpenSSL EC GROUP
+-	EC_GROUP* byteString2grp(const ByteString& byteString);
++	// Get the DER domain parameters of an EC key
++	ByteString ecKey2ParamsByteString(const EVP_PKEY* pkey);
+ 
+-	// Convert an OpenSSL EC POINT in the given EC GROUP to a ByteString
+-	ByteString pt2ByteString(const EC_POINT* pt, const EC_GROUP* grp);
++	// Get the public point of an EC key as a DER octet string
++	ByteString ecKey2PointByteString(const EVP_PKEY* pkey);
+ 
+-	// Convert a ByteString to an OpenSSL EC POINT in the given EC GROUP
+-	EC_POINT* byteString2pt(const ByteString& byteString, const EC_GROUP* grp);
++	// Get the length in bytes of the base point order of DER domain parameters
++	unsigned long ecOrderLength(const ByteString& ec);
++
++	// Generate an EC key pair on DER domain parameters
++	EVP_PKEY* ecGenerate(const ByteString& ec);
+ #endif
+ 
+ #ifdef WITH_EDDSA
+--- a/src/lib/main.cpp
++++ b/src/lib/main.cpp
+@@ -40,6 +40,7 @@
+ #include "fatal.h"
+ #include "cryptoki.h"
+ #include "SoftHSM.h"
++#include "SimpleConfigLoader.h"
+ 
+ #if defined(__GNUC__) && \
+ 	(__GNUC__ >= 4 || (__GNUC__ == 3 && __GNUC_MINOR__ >= 3)) || \
+@@ -243,6 +244,28 @@
+ static unsigned long INTERFACE_COUNT = 1;
+ 
+ 
++// Names the configuration file the next C_Initialize reads, in place of
++// SOFTHSM2_CONF; NULL or an empty path restores the usual search. Not part of
++// PKCS #11: a library sets it without changing its process environment.
++#ifdef _WIN32
++extern "C" __declspec(dllexport) CK_RV SoftHSM_SetConfigFile(const char* path)
++#else
++extern "C" PKCS_API CK_RV SoftHSM_SetConfigFile(const char* path)
++#endif
++{
++	try
++	{
++		SimpleConfigLoader::setConfigFile(path == NULL ? "" : path);
++		return CKR_OK;
++	}
++	catch (...)
++	{
++		FatalException();
++	}
++
++	return CKR_FUNCTION_FAILED;
++}
++
+ // PKCS #11 initialisation function
+ PKCS_API CK_RV C_Initialize(CK_VOID_PTR pInitArgs)
+ {

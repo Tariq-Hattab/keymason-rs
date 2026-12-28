@@ -1,0 +1,25 @@
+# Product, standard and data-structure names that doc comments write as
+# prose. Clippy's `doc_markdown` lint would otherwise ask for backticks.
+doc-valid-idents = [
+    "..",
+    "AddressSanitizer",
+    "AlgorithmIdentifier",
+    "AppContainer",
+    "AppData",
+    "BeeGFS",
+    "ChaCha20",
+    "CMake",
+    "ECPrivateKey",
+    "EdDSA",
+    "LocalStack",
+    "NMake",
+    "OneAsymmetricKey",
+    "OpaqueString",
+    "PostgreSQL",
+    "PrivateKeyInfo",
+    "RustCrypto",
+    "SoftHSM2",
+    "SSLv3",
+    "SubjectPublicKeyInfo",
+    "YubiKey",
+]

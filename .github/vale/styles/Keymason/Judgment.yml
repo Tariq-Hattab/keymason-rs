@@ -1,0 +1,17 @@
+# Copied from hdf5-pure .vale/styles/Hdf5Pure/Judgment.yml (MIT OR Apache-2.0).
+# State mechanical behaviour as a rule, such as "retried once".
+# In public key infrastructure "trust" is a technical term: a trust anchor, a
+# trust store, a trust boundary, and the roots or certificates a client
+# trusts. Those uses pass.
+extends: existence
+message: "Judgment '%s': state the rule literally."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '\bworth\s+(?:a|an|one|the|its)\b'
+  - '\bdeserves?\b'
+  - '\bearns?\b'
+  - '\bis\s+happy\s+(?:with|to)\b'
+  # "Trust region" is the name of an optimization method.
+  - '(?<!certificates?\s+(?:\w+\s+){0,2})\btrusts?\b(?![- ]region)(?!\s+(?:only\s+)?(?:the\s+)?(?:Mozilla\s+)?(?:anchors?|stores?|boundar(?:y|ies)|roots?|certificates?)\b)'

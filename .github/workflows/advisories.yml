@@ -1,0 +1,29 @@
+name: Advisories
+
+# The weekly run reports advisories published after the last change.
+on:
+  workflow_call:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - id: audit
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-audit-0.22.0
+      - if: steps.audit.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-audit --version 0.22.0
+      - run: cargo audit
+      - run: cargo audit --file crates/keymason-keystore/fuzz/Cargo.lock

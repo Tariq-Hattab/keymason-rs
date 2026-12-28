@@ -1,0 +1,327 @@
+--- a/src/lib/SoftHSM.cpp
++++ b/src/lib/SoftHSM.cpp
+@@ -1708,6 +1708,57 @@
+ 	return rv;
+ }
+ 
++// Replace the token key and both PINs; a SoftHSM extension, see cryptoki.h
++CK_RV SoftHSM::C_SoftHSM2_RekeyToken(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pNewSoPin, CK_ULONG ulNewSoPinLen, CK_UTF8CHAR_PTR pNewUserPin, CK_ULONG ulNewUserPinLen)
++{
++	if (!isInitialised) return CKR_CRYPTOKI_NOT_INITIALIZED;
++
++	// Get the session
++	Session* session = (Session*)handleManager->getSession(hSession);
++	if (session == NULL) return CKR_SESSION_HANDLE_INVALID;
++
++	// Check the new PINs
++	if (pNewSoPin == NULL_PTR) return CKR_ARGUMENTS_BAD;
++	if (pNewUserPin == NULL_PTR) return CKR_ARGUMENTS_BAD;
++	if (ulNewSoPinLen < MIN_PIN_LEN || ulNewSoPinLen > MAX_PIN_LEN) return CKR_PIN_LEN_RANGE;
++	if (ulNewUserPinLen < MIN_PIN_LEN || ulNewUserPinLen > MAX_PIN_LEN) return CKR_PIN_LEN_RANGE;
++
++	ByteString soPIN(pNewSoPin, ulNewSoPinLen);
++	ByteString userPIN(pNewUserPin, ulNewUserPinLen);
++
++	// Get the slot
++	Slot* slot = session->getSlot();
++	if (slot == NULL) return CKR_GENERAL_ERROR;
++
++	// Get the token
++	Token* token = session->getToken();
++	if (token == NULL) return CKR_GENERAL_ERROR;
++
++	// The user has to be logged in to a read/write session
++	switch (session->getState())
++	{
++		case CKS_RW_USER_FUNCTIONS:
++			break;
++		case CKS_RO_USER_FUNCTIONS:
++			return CKR_SESSION_READ_ONLY;
++		default:
++			return CKR_USER_NOT_LOGGED_IN;
++	}
++
++	// The private session objects are encrypted under the token key too
++	std::set<OSObject*> sessionObjects;
++	sessionObjectStore->getObjects(slot->getSlotID(), sessionObjects);
++
++	CK_RV rv = token->rekey(soPIN, userPIN, sessionObjects);
++
++	for (std::set<OSObject*>::iterator i = sessionObjects.begin(); i != sessionObjects.end(); i++)
++	{
++		(*i)->release();
++	}
++
++	return rv;
++}
++
+ // Open a new session to the specified slot
+ CK_RV SoftHSM::C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY notify, CK_SESSION_HANDLE_PTR phSession)
+ {
+--- a/src/lib/SoftHSM.h
++++ b/src/lib/SoftHSM.h
+@@ -80,6 +80,7 @@
+ 	CK_RV C_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen, CK_UTF8CHAR_PTR pLabel);
+ 	CK_RV C_InitPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen);
+ 	CK_RV C_SetPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pOldPin, CK_ULONG ulOldLen, CK_UTF8CHAR_PTR pNewPin, CK_ULONG ulNewLen);
++	CK_RV C_SoftHSM2_RekeyToken(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pNewSoPin, CK_ULONG ulNewSoPinLen, CK_UTF8CHAR_PTR pNewUserPin, CK_ULONG ulNewUserPinLen);
+ 	CK_RV C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY notify, CK_SESSION_HANDLE_PTR phSession);
+ 	CK_RV C_CloseSession(CK_SESSION_HANDLE hSession);
+ 	CK_RV C_CloseAllSessions(CK_SLOT_ID slotID);
+--- a/src/lib/data_mgr/SecureDataManager.cpp
++++ b/src/lib/data_mgr/SecureDataManager.cpp
+@@ -212,7 +212,7 @@
+ 	{
+ 		ByteString key;
+ 
+-		rng->generateRandom(key, 32);
++		if (!rng->generateRandom(key, 32)) return false;
+ 
+ 		remask(key);
+ 	}
+--- a/src/lib/main.cpp
++++ b/src/lib/main.cpp
+@@ -450,6 +450,21 @@
+ 	return CKR_FUNCTION_FAILED;
+ }
+ 
++// Replace the token key and both PINs; a SoftHSM extension, see cryptoki.h
++PKCS_API CK_RV C_SoftHSM2_RekeyToken(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pNewSoPin, CK_ULONG ulNewSoPinLen, CK_UTF8CHAR_PTR pNewUserPin, CK_ULONG ulNewUserPinLen)
++{
++	try
++	{
++		return SoftHSM::i()->C_SoftHSM2_RekeyToken(hSession, pNewSoPin, ulNewSoPinLen, pNewUserPin, ulNewUserPinLen);
++	}
++	catch (...)
++	{
++		FatalException();
++	}
++
++	return CKR_FUNCTION_FAILED;
++}
++
+ // Open a new session to the specified slot
+ PKCS_API CK_RV C_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY notify, CK_SESSION_HANDLE_PTR phSession)
+ {
+--- a/src/lib/pkcs11/cryptoki.h
++++ b/src/lib/pkcs11/cryptoki.h
+@@ -90,6 +90,45 @@
+ 
+ #include "pkcs11.h"
+ 
++// SoftHSM extension, not part of PKCS #11.
++//
++// C_SoftHSM2_RekeyToken replaces the token key and both PINs. It generates a
++// new random 256-bit token key with SoftHSM's random number generator,
++// re-encrypts under it every value the token keeps encrypted (each non-empty
++// byte string attribute of a private object, both of the token objects and of
++// the private session objects of the slot), wraps it under the new SO PIN and
++// the new user PIN, and stores both wrapped keys in place of the old ones.
++// Afterwards the old PINs no longer log in, and the old token key decrypts no
++// value this call rewrote. C_SetPIN, by contrast, keeps the token key.
++//
++// hSession must be a read/write session in which the normal user is logged
++// in; the user stays logged in and object handles stay valid. Returns
++// CKR_USER_NOT_LOGGED_IN when the normal user is not logged in,
++// CKR_SESSION_READ_ONLY for a read-only session, CKR_ARGUMENTS_BAD for a NULL
++// PIN and CKR_PIN_LEN_RANGE for a PIN length outside ulMinPinLen to
++// ulMaxPinLen.
++//
++// CKR_FUNCTION_FAILED means the new key could not be made or an object could
++// not be read or re-encrypted; nothing changed. CKR_DEVICE_ERROR means writing
++// the token storage failed; object files may then hold values under the new
++// key while the token keeps the old one, so discard the token storage. The
++// call is neither atomic across objects nor crash-safe: run it on a private
++// copy of the token folder that no other process or thread uses, and replace
++// the original only after it returns CKR_OK.
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++extern CK_DECLARE_FUNCTION(CK_RV, C_SoftHSM2_RekeyToken)(
++	CK_SESSION_HANDLE hSession,
++	CK_UTF8CHAR_PTR pNewSoPin, CK_ULONG ulNewSoPinLen,
++	CK_UTF8CHAR_PTR pNewUserPin, CK_ULONG ulNewUserPinLen);
++
++#ifdef __cplusplus
++}
++#endif
++
+ #ifdef _WIN32
+ #pragma pack(pop, cryptoki)
+ #endif
+--- a/src/lib/slot_mgr/Token.cpp
++++ b/src/lib/slot_mgr/Token.cpp
+@@ -33,6 +33,7 @@
+ #include "SecureDataManager.h"
+ #include <cstdio>
+ #include <ctime>
++#include <map>
+ 
+ #ifndef _WIN32
+ #include <sys/time.h>
+@@ -368,6 +369,151 @@
+ 
+ 	ByteString soPINBlob, userPINBlob;
+ 	valid = token->getSOPIN(soPINBlob) && token->getUserPIN(userPINBlob);
++
++	return CKR_OK;
++}
++
++// Re-encrypt the attribute values of the given objects from the old key to the
++// new key, without changing the objects. Only the non-empty byte string
++// attributes of private objects are stored encrypted.
++static bool reencryptObjects(std::set<OSObject*>& objects, SecureDataManager* oldSdm, SecureDataManager* newSdm,
++			     std::map<OSObject*, std::map<CK_ATTRIBUTE_TYPE, ByteString> >& updates)
++{
++	for (std::set<OSObject*>::iterator i = objects.begin(); i != objects.end(); i++)
++	{
++		OSObject* object = *i;
++
++		if (!object->isValid()) return false;
++
++		if (!object->getBooleanValue(CKA_PRIVATE, true)) continue;
++
++		CK_ATTRIBUTE_TYPE type = CKA_CLASS;
++		do
++		{
++			if (object->attributeExists(type))
++			{
++				OSAttribute attr = object->getAttribute(type);
++
++				// The object file is not authenticated. A value that does not
++				// decrypt is left as it is, so the outcome never tells whether
++				// a changed or planted value had valid padding; it holds
++				// nothing readable under the new key
++				if (attr.isByteStringAttribute() && attr.getByteStringValue().size() != 0)
++				{
++					ByteString plaintext;
++					bool rv = !oldSdm->decrypt(attr.getByteStringValue(), plaintext) ||
++						  newSdm->encrypt(plaintext, updates[object][type]);
++
++					plaintext.wipe();
++
++					if (!rv) return false;
++				}
++			}
++
++			type = object->nextAttributeType(type);
++			if (type == CK_UNAVAILABLE_INFORMATION && !object->attributeExists(type)) return false;
++		}
++		while (type != CKA_CLASS);
++	}
++
++	return true;
++}
++
++// Write the re-encrypted attribute values, one transaction per object
++static bool storeObjects(std::map<OSObject*, std::map<CK_ATTRIBUTE_TYPE, ByteString> >& updates)
++{
++	for (std::map<OSObject*, std::map<CK_ATTRIBUTE_TYPE, ByteString> >::iterator i = updates.begin(); i != updates.end(); i++)
++	{
++		OSObject* object = i->first;
++
++		if (!object->startTransaction()) return false;
++
++		bool bOK = true;
++		for (std::map<CK_ATTRIBUTE_TYPE, ByteString>::iterator j = i->second.begin(); j != i->second.end(); j++)
++		{
++			bOK = bOK && object->setAttribute(j->first, j->second);
++		}
++
++		if (bOK)
++		{
++			bOK = object->commitTransaction();
++		}
++		else
++		{
++			object->abortTransaction();
++		}
++
++		if (!bOK) return false;
++	}
++
++	return true;
++}
++
++// Replace the token key with a new random key wrapped under the new PINs, and
++// re-encrypt the private attributes of the token objects and of the given
++// session objects under it. Requires the user to be logged in; the user stays
++// logged in. Not atomic across objects: see C_SoftHSM2_RekeyToken in cryptoki.h.
++CK_RV Token::rekey(ByteString& newSOPIN, ByteString& newUserPIN, std::set<OSObject*>& sessionObjects)
++{
++	// Lock access to the token
++	MutexLocker lock(tokenMutex);
++
++	if (sdm == NULL) return CKR_GENERAL_ERROR;
++
++	// The current key has to be available to decrypt the attributes
++	if (!sdm->isUserLoggedIn()) return CKR_USER_NOT_LOGGED_IN;
++
++	// Generate the new key, wrap it under both new PINs and log the user in
++	SecureDataManager* newSdm = new SecureDataManager();
++	if (!newSdm->setSOPIN(newSOPIN) ||
++	    !newSdm->loginSO(newSOPIN) ||
++	    !newSdm->setUserPIN(newUserPIN) ||
++	    !newSdm->loginUser(newUserPIN))
++	{
++		ERROR_MSG("Could not generate the new token key");
++
++		newSdm->logout();
++		delete newSdm;
++		return CKR_FUNCTION_FAILED;
++	}
++
++	// Re-encrypt everything in memory first, so a failure changes nothing
++	std::set<OSObject*> tokenObjects;
++	token->getObjects(tokenObjects);
++
++	std::map<OSObject*, std::map<CK_ATTRIBUTE_TYPE, ByteString> > tokenUpdates, sessionUpdates;
++	if (!reencryptObjects(tokenObjects, sdm, newSdm, tokenUpdates) ||
++	    !reencryptObjects(sessionObjects, sdm, newSdm, sessionUpdates))
++	{
++		ERROR_MSG("Could not re-encrypt the private objects under the new token key");
++
++		newSdm->logout();
++		delete newSdm;
++		return CKR_FUNCTION_FAILED;
++	}
++
++	// Store the token objects and the new wrapped keys, then the session
++	// objects, which have no rollback; a failure here leaves the token
++	// storage partly under the new key
++	if (!storeObjects(tokenUpdates) ||
++	    !token->setSOPIN(newSdm->getSOPINBlob()) ||
++	    !token->setUserPIN(newSdm->getUserPINBlob()) ||
++	    !storeObjects(sessionUpdates))
++	{
++		ERROR_MSG("Could not store the objects under the new token key");
++
++		newSdm->logout();
++		delete newSdm;
++		return CKR_DEVICE_ERROR;
++	}
++
++	// Switch sdm, wiping the old key
++	sdm->logout();
++	delete sdm;
++	sdm = newSdm;
++
++	ByteString soPINBlob, userPINBlob;
++	valid = token->getSOPIN(soPINBlob) && token->getUserPIN(userPINBlob);
+ 
+ 	return CKR_OK;
+ }
+--- a/src/lib/slot_mgr/Token.h
++++ b/src/lib/slot_mgr/Token.h
+@@ -80,6 +80,9 @@
+ 	CK_RV setUserPIN(ByteString& oldPIN, ByteString& newPIN);
+ 	CK_RV initUserPIN(ByteString& pin);
+ 
++	// Replace the token key with a new key under new PINs
++	CK_RV rekey(ByteString& newSOPIN, ByteString& newUserPIN, std::set<OSObject*>& sessionObjects);
++
+ 	// Retrieve token information for the token
+ 	CK_RV getTokenInfo(CK_TOKEN_INFO_PTR info);
+ 

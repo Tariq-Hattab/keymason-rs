@@ -1,0 +1,58 @@
+[package]
+name = "keymason-keystore-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+keymason-keystore = { path = "..", default-features = false, features = ["fuzzing"] }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "open_file"
+path = "fuzz_targets/open_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "salvage"
+path = "fuzz_targets/salvage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sealed_values"
+path = "fuzz_targets/sealed_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "token_values"
+path = "fuzz_targets/token_values.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settings_path"
+path = "fuzz_targets/settings_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "token_files"
+path = "fuzz_targets/token_files.rs"
+test = false
+doc = false
+bench = false
+
+# The fuzz crate is its own workspace, outside the keymason workspace.
+[workspace]

@@ -1,0 +1,11 @@
+{
+  "source_url": "https://github.com/openssl/openssl/blob/openssl-3.5.8/test/recipes/30-test_evp_data/evppkey_ecdsa.txt#L100-L110",
+  "source_sha256": "fbc976fa25cdcb8f0e2e65f30d29a35fe8657543b8ea787e2bdc3a22f99ce0cf",
+  "copyright": "Copyright 2001-2025 The OpenSSL Project Authors. All Rights Reserved.",
+  "license": "Licensed under the Apache License 2.0 (the \"License\"). You may not use this file except in compliance with the License. You can obtain a copy in the file LICENSE in the source distribution or at https://www.openssl.org/source/license.html",
+  "notes": "The DigestVerify case at lines 107-110 of OpenSSL 3.5.8's evppkey_ecdsa.txt, with its key at lines 100-105. public_key_pem is OpenSSL's P-384-PUBLIC key and signature_der_hex is its Output. The names algorithm and message_utf8 are this library's: OpenSSL writes DigestVerify = SHA384, Key = P-384-PUBLIC and Input = \"123400\".",
+  "algorithm": "ecdsa-p384-sha384",
+  "message_utf8": "123400",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAES/TlL5WEJ+u1kV+4yVlVUbTTo/2rZ7rd\nnWwwk/QlukNjDfcfQvDrfOqpTZ9kSKhd0wMxWIJJ/S/cCzCex+2EgbwW8ngAwT19\ntwD8guGxyFRaoMDTtW47/nifwYqRaIfC\n-----END PUBLIC KEY-----\n",
+  "signature_der_hex": "304d0218389cb27e0bc8d21fa7e5f24cb74f58851313e696333ad68b023100ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52970"
+}

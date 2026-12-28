@@ -1,0 +1,14 @@
+extends: existence
+message: "Replace '%s' with a source readers can access."
+level: error
+nonword: true
+tokens:
+  - '\btodo/(?:[\w./-]*[\w/])?'
+  - '\bSESSION-CLAIMS\b'
+  - '\b(?:HANDOFF|NOTE)-20\d\d-\d\d-\d\d[\w.-]*'
+  - '(?i)\bdecision\s+item\s+\d+'
+  - '\blogs/cx-(?:[\w.-]*\w)?'
+  - '(?i)\bowner(?:''s)?\s+(?:ruling|ruled|go|approval|decision)\b'
+  - '(?i)\bruled\s+(?:on\s+)?20\d\d-\d\d-\d\d\b'
+  - '\[[0-9a-f]{6}\]'
+  - '\.agent_scratch\b'

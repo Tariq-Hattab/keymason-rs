@@ -1,0 +1,65 @@
+[package]
+name = "keymason"
+description = "Rust cryptography with OpenSSL, including key wrapping, signatures and authenticated encryption"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+publish = false
+
+[dependencies]
+directories = "6"
+foreign-types = "0.3"
+fs2 = "0.4"
+hex = "0.4"
+libc = "0.2"
+openssl = "0.10"
+openssl-sys = "0.9"
+pkcs8 = { version = "0.10.2", default-features = false, features = ["pkcs5", "pem"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.10"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+zeroize = { version = "1", features = ["serde", "derive"] }
+
+[target.'cfg(windows)'.dependencies]
+dunce = "1"
+windows-sys = { version = "0.59", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_System_ErrorReporting",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_Storage_FileSystem",
+] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[build-dependencies]
+keymason-sys = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+hmac = "0.12"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lints]
+workspace = true

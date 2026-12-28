@@ -1,0 +1,59 @@
+name: Prose
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  vale:
+    if: fromJSON(inputs.plan).vale
+    runs-on: ubuntu-24.04
+    env:
+      VALE_VERSION: 3.24.0
+      VALE_SHA256: 867534ddb678abca7f214bc4706ead0922bd5252ffe8035fc227013f66c8b214
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Install Vale
+        run: |
+          vale_dir=$(mktemp -d "$HOME/vale.XXXXXXXX")
+          archive="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
+          curl -fsSL -o "$vale_dir/$archive" \
+            "https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}/$archive"
+          echo "$VALE_SHA256  $vale_dir/$archive" | sha256sum -c -
+          tar -xzf "$vale_dir/$archive" -C "$vale_dir" vale
+          echo "$vale_dir" >> "$GITHUB_PATH"
+      - run: >-
+          vale --config .github/config/vale.ini
+          README.md CHANGELOG.md AGENTS.md .github/CONTRIBUTING.md docs crates
+
+  spellcheck:
+    if: fromJSON(inputs.plan).spellcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y hunspell-en-us libclang-dev
+      - id: spell
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-spellcheck
+          key: ubuntu-24.04-${{ runner.arch }}-cargo-spellcheck-0.15.7
+      - if: steps.spell.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-spellcheck --version 0.15.7
+      - run: |
+          cargo spellcheck --cfg .github/config/spellcheck.toml check --recursive \
+            --checkers hunspell --code 1

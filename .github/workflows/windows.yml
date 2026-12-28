@@ -1,0 +1,94 @@
+name: Windows
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mocks:
+    name: Cloud services
+    if: fromJSON(inputs.plan).mocks
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Test cloud services
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --no-deps --require-hashes `
+            --only-binary :all: -r scripts/ci/windows-test-requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s scripts/ci
+
+  libraries:
+    name: OpenSSL and SoftHSM2
+    if: fromJSON(inputs.plan).windows[0]
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+      CRATES: ${{ join(fromJSON(inputs.plan).windows, ' ') }}
+    # windows-2022 keeps Visual Studio 2022, which the provider build needs.
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/windows
+        with:
+          test: ${{ contains(fromJSON(inputs.plan).windows, 'keymason-sys') }}
+
+  windows:
+    name: ${{ matrix.task }}
+    needs: libraries
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(inputs.plan).windows_jobs }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+      CRATES: ${{ join(fromJSON(inputs.plan).windows, ' ') }}
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/windows
+      - name: Clippy
+        if: matrix.task == 'clippy'
+        run: |
+          $crates = $env:CRATES.Split(' ')
+          python -B .github/scripts/checks.py clippy @crates
+      - name: Run release tests
+        if: matrix.task == 'test'
+        run: |
+          $packages = @()
+          foreach ($crate in $env:CRATES.Split(' ')) {
+            if ($crate -ne 'keymason-sys') {
+              $packages += @('-p', $crate)
+            }
+          }
+          if ($packages.Count -eq 0) { return }
+          if ($env:CRATES.Split(' ') -contains 'keymason-keystore') {
+            $token = New-Item -ItemType Directory "$env:USERPROFILE\keymason-token-$(New-Guid)"
+            New-Item -ItemType Directory "$token\tokens" | Out-Null
+            $env:SOFTHSM2_CONF = "$token\softhsm2.conf"
+            "directories.tokendir = $token\tokens" | Set-Content -Encoding ascii $env:SOFTHSM2_CONF
+            $env:KEYMASON_TEST_PKCS11_MODULE = "$env:OPENSSL_DIR\lib\softhsm2.dll"
+            $packages += @('--features', 'keymason-keystore/pkcs11')
+          }
+          cargo test --locked --release @packages --no-fail-fast

@@ -1,0 +1,60 @@
+[package]
+name = "keymason-sys"
+description = "Builds OpenSSL 3.5.9, its FIPS provider and SoftHSM2 from pinned sources"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+include = [
+    "/src/",
+    "/tests/",
+    "/README.md",
+    "/LICENSES/",
+    "/NOTICES/",
+    "/third_party/patches/",
+    "/packaging/",
+    "/openssl-sources.json",
+    "/openssl-test-skips.json",
+    "/Cargo.toml",
+    "/build.rs",
+]
+
+[dependencies]
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.10"
+tar = "0.4"
+toml = "1"
+ureq = "3"
+which = "8"
+
+[build-dependencies]
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lints]
+workspace = true

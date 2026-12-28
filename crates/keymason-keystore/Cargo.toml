@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "keymason-keystore"
+description = "Local keystore with SoftHSM2, multiple unlock methods and an encrypted audit trail"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+default = ["yubikey"]
+# Cloud slots through keymason-cloud.
+cloud = ["dep:keymason-cloud"]
+# PKCS #11 slots: ECDH P-384 on a token key.
+pkcs11 = ["dep:spki", "dep:der"]
+# YubiKey slots: ECDH P-384 on a PIV key, through the system's smart-card
+# service. On Linux the build needs pcsc-lite (libpcsclite-dev) and pcscd.
+yubikey = ["dep:pcsc", "dep:spki", "dep:der"]
+# Tests on a real YubiKey, run by hand, directly and through Yubico's driver.
+yubikey-test = ["yubikey", "pkcs11"]
+# The bodies of the fuzz targets in fuzz/, as `keymason_keystore::fuzzing`.
+# Not for programs: it opens a keystore it makes itself.
+fuzzing = []
+
+[dependencies]
+hex = "0.4"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+keymason = { workspace = true }
+keymason-cloud = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror = "2"
+tracing = "0.1"
+unicode-normalization = "0.1"
+zeroize = { version = "1", features = ["serde"] }
+cryptoki = "0.12.1"
+cryptoki-sys = "0.5"
+libloading = "0.8.9"
+spki = { version = "0.7.3", features = ["alloc", "pem"], optional = true }
+der = { version = "0.7.10", features = ["alloc"], optional = true }
+pcsc = { version = "2.9", optional = true }
+
+[dev-dependencies]
+rpassword = "7"
+tempfile = "3"
+
+[build-dependencies]
+keymason-sys = { workspace = true }
+serde_json.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lints]
+workspace = true

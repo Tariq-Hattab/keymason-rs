@@ -1,0 +1,113 @@
+version = 1
+
+[[annotations]]
+path = [
+    ".gitattributes",
+    ".gitignore",
+    ".github/actions/**",
+    ".github/config/**",
+    ".github/CONTRIBUTING.md",
+    ".github/vale/styles/Keymason/**",
+    ".github/vale/styles/config/**",
+    ".github/workflows/**",
+    "*.md",
+    "COPYRIGHT",
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/*/Cargo.toml",
+    "crates/*/README.md",
+    "crates/*/docs/**",
+    "crates/keymason-keystore/fuzz/.gitignore",
+    "crates/keymason-keystore/fuzz/Cargo.lock",
+    "crates/keymason-keystore/fuzz/Cargo.toml",
+    "crates/keymason-keystore/tests/data/**",
+    "crates/keymason-sys/openssl-*.json",
+    "docs/**",
+    "scripts/ci/*-requirements.txt",
+]
+SPDX-FileCopyrightText = "2026 Tariq Hattab"
+SPDX-License-Identifier = "Apache-2.0 OR MIT"
+
+[[annotations]]
+path = "crates/keymason-sys/NOTICES/openssl.txt"
+SPDX-FileCopyrightText = "1995-2026 The OpenSSL Project Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "crates/keymason-sys/third_party/patches/openssl-*.patch"
+SPDX-FileCopyrightText = ["2026 Tariq Hattab", "1995-2026 The OpenSSL Project Authors"]
+SPDX-License-Identifier = "Apache-2.0 AND (Apache-2.0 OR MIT)"
+
+[[annotations]]
+path = "crates/keymason-sys/NOTICES/jitterentropy.txt"
+SPDX-FileCopyrightText = "2013-2026 Stephan Mueller"
+SPDX-License-Identifier = "LicenseRef-Jitterentropy"
+
+[[annotations]]
+path = "crates/keymason-sys/third_party/patches/jitterentropy-*.patch"
+SPDX-FileCopyrightText = ["2026 Tariq Hattab", "2013-2026 Stephan Mueller"]
+SPDX-License-Identifier = "LicenseRef-Jitterentropy AND (Apache-2.0 OR MIT)"
+
+[[annotations]]
+path = "crates/keymason-sys/NOTICES/softhsm2.txt"
+SPDX-FileCopyrightText = [
+    "2010-2011 .SE (The Internet Infrastructure Foundation)",
+    "2010, 2017 SURFnet bv",
+    "2022 NLnet Labs",
+]
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = "crates/keymason-sys/third_party/patches/softhsm2-*.patch"
+SPDX-FileCopyrightText = [
+    "2026 Tariq Hattab",
+    "2010-2011 .SE (The Internet Infrastructure Foundation)",
+    "2010, 2017 SURFnet bv",
+    "2022 NLnet Labs",
+]
+SPDX-License-Identifier = "BSD-2-Clause AND (Apache-2.0 OR MIT)"
+
+[[annotations]]
+path = [
+    "crates/keymason/tests/vectors/openssl-cbc-hmac-services.json",
+    "crates/keymason/tests/vectors/openssl-digest-services.json",
+    "crates/keymason/tests/vectors/openssl-key-agreement-services.json",
+    "crates/keymason/tests/vectors/openssl-p384-sha384.json",
+    "crates/keymason/tests/vectors/published-asymmetric-services.json",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "The OpenSSL Project Authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+    "crates/keymason/tests/vectors/openssl-kdf-services.json",
+    "crates/keymason/tests/vectors/published-cipher-services.json",
+    "crates/keymason/tests/vectors/published-mac-services.json",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["The OpenSSL Project Authors", "National Institute of Standards and Technology (NIST)"]
+SPDX-License-Identifier = "Apache-2.0 AND LicenseRef-NIST-Data"
+
+[[annotations]]
+path = "crates/keymason/tests/vectors/published-composite-mldsa65-p384.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 IETF Trust and the authors of RFC 10073"
+SPDX-License-Identifier = "BSD-3-Clause"
+
+[[annotations]]
+path = "crates/keymason/tests/vectors/published-post-quantum-services.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["The OpenSSL Project Authors", "2017 IETF Trust and the authors of RFC 8032"]
+SPDX-License-Identifier = "Apache-2.0 AND BSD-3-Clause"
+
+[[annotations]]
+path = "crates/keymason/tests/vectors/published-key-wrap.json"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+    "The OpenSSL Project Authors",
+    "National Institute of Standards and Technology (NIST)",
+    "2002 The Internet Society",
+    "2009 IETF Trust and the authors of RFC 5649",
+]
+SPDX-License-Identifier = "Apache-2.0 AND LicenseRef-NIST-Data AND LicenseRef-RFC3394 AND BSD-3-Clause"

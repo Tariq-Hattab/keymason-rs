@@ -1,0 +1,37 @@
+# Settings for typos, the spelling check CI runs over every tracked file.
+# Run it from the repository root with no paths, so the excludes apply.
+#   typos --config .github/config/typos.toml
+
+[files]
+extend-exclude = [
+    # Published test vectors and recorded test results hold hex, base64 and
+    # algorithm names copied from upstream.
+    "crates/keymason/tests/vectors/",
+    "crates/keymason-sys/openssl-test-skips.json",
+    # Upstream source archives and the patches applied to them.
+    "crates/keymason-sys/third_party/",
+]
+
+[default]
+extend-ignore-re = [
+    # Base64 runs, such as the lines of a PEM certificate.
+    "[A-Za-z0-9+/]{40,}={0,2}",
+    # Windows access rules in SDDL, the Windows security descriptor language.
+    "\\(A;[A-Z;]*\\)",
+    # Hex strings in test inputs.
+    "\"[0-9A-Fa-f]{16,}\"",
+]
+
+[default.extend-words]
+# DES-EDE3 is the encrypt-decrypt-encrypt form of Triple DES.
+ede = "ede"
+# GOST is the Russian family of cipher standards that SoftHSM2 can build.
+gost = "gost"
+
+[default.extend-identifiers]
+SURFnet = "SURFnet"
+# O_WRONLY opens a file for writing only.
+WRONLY = "WRONLY"
+# Test inputs that are wrong on purpose.
+caf = "caf"
+sequenc = "sequenc"

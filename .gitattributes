@@ -1,0 +1,19 @@
+*.sh text eol=lf
+.github/hooks/* text eol=lf
+
+*.kks -text
+crates/keymason-keystore/tests/data/** -text
+
+crates/keymason-sys/src/** -text
+crates/keymason-sys/src/files.rs whitespace=cr-at-eol
+crates/keymason-sys/packaging/** -text
+crates/keymason-sys/openssl-sources.json -text
+crates/keymason-sys/openssl-test-skips.json -text
+crates/keymason-sys/third_party/** -text
+
+# A space marks unchanged lines in a patch, including blank lines.
+crates/keymason-sys/third_party/patches/softhsm2-evp-providers.patch whitespace=-space-before-tab,-blank-at-eol
+crates/keymason-sys/third_party/patches/softhsm2-locked-memory.patch whitespace=-space-before-tab,-blank-at-eol
+crates/keymason-sys/third_party/patches/softhsm2-token-rekey.patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof
+crates/keymason-sys/third_party/patches/softhsm2-untrusted-token-files.patch whitespace=-space-before-tab,-blank-at-eol
+crates/keymason-sys/third_party/patches/softhsm2-windows-unicode-paths.patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof

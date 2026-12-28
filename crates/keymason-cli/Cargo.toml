@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "keymason-cli"
+description = "The keymason command-line program: digests, encryption, signatures, provider requests and keystores, with JSON output"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "keymason"
+path = "src/main.rs"
+doc = false
+
+[features]
+default = ["yubikey"]
+# Cloud slots, and cloud key URIs in --wrapping-key.
+cloud = ["dep:keymason-cloud", "keymason-keystore/cloud"]
+# PKCS #11 slots.
+pkcs11 = ["keymason-keystore/pkcs11"]
+# YubiKey slots. On Linux the build needs pcsc-lite (libpcsclite-dev).
+yubikey = ["keymason-keystore/yubikey"]
+
+[dependencies]
+base64 = "0.23"
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+keymason = { workspace = true }
+keymason-cloud = { workspace = true, optional = true }
+keymason-keystore = { workspace = true }
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "json"] }
+zeroize = { version = "1", features = ["serde"] }
+
+[lints]
+workspace = true

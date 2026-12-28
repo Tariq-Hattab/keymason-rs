@@ -1,0 +1,10 @@
+extends: existence
+message: "Replace '%s' with the action or condition you mean."
+level: error
+ignorecase: true
+tokens:
+  - '\b[a-z]+ness\b'
+exceptions:
+  - '(?i)^witness$'
+  - '(?i)^harness$'
+  - '(?i)^business$'

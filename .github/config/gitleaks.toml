@@ -1,0 +1,52 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published cryptographic test vectors"
+paths = [
+    '^crates/keymason/tests/vectors/openssl-cbc-hmac-services\.json$',
+    '^crates/keymason/tests/vectors/openssl-digest-services\.json$',
+    '^crates/keymason/tests/vectors/openssl-kdf-services\.json$',
+    '^crates/keymason/tests/vectors/openssl-key-agreement-services\.json$',
+    '^crates/keymason/tests/vectors/openssl-p384-sha384\.json$',
+    '^crates/keymason/tests/vectors/published-asymmetric-services\.json$',
+    '^crates/keymason/tests/vectors/published-cipher-services\.json$',
+    '^crates/keymason/tests/vectors/published-composite-mldsa65-p384\.json$',
+    '^crates/keymason/tests/vectors/published-key-wrap\.json$',
+    '^crates/keymason/tests/vectors/published-mac-services\.json$',
+    '^crates/keymason/tests/vectors/published-post-quantum-services\.json$',
+]
+
+[[allowlists]]
+description = "Format 1 keystore and recovery test data"
+paths = [
+    '^crates/keymason-keystore/tests/data/format-1-ciphertext\.bin$',
+    '^crates/keymason-keystore/tests/data/format-1-recovery-key\.txt$',
+    '^crates/keymason-keystore/tests/data/format-1\.kks$',
+    '^crates/keymason-keystore/tests/data/format-1\.kks\.token/tokens/2a8ed19a-92cf-edf1-73cd-638067354996/(4f174975-c856-e0bb-dca5-9ed2a6352672|token)\.object$',
+]
+
+[[allowlists]]
+description = "Keys from inline cipher and MAC test vectors"
+condition = "AND"
+paths = ['^crates/keymason/src/primitives/(cipher|context|mac)\.rs$']
+regexes = [
+    '^5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8$',
+    '^77BE63708971C4E240D1CB79E8D77FEB$',
+    '^00112233445566778899aabbccddeeff$',
+]
+
+[[allowlists]]
+description = "YubiKey slot identifier"
+condition = "AND"
+paths = [
+    '^crates/keymason-cli/src/commands/store\.rs$',
+    '^crates/keymason-keystore/src/types\.rs$',
+]
+regexes = ['^yubikey-piv-ecdh-p384$']
+
+[[allowlists]]
+description = "PEM format string for a key generated during the test"
+condition = "AND"
+paths = ['^crates/keymason/src/primitives/public_key/key\.rs$']
+regexes = ['^-----BEGIN PRIVATE KEY-----\\n\{\}\\n-----END PRIVATE KEY-----']

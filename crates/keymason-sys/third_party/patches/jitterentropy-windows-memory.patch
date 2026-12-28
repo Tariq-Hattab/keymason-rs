@@ -1,0 +1,24 @@
+--- a/arch/jitterentropy-base-windows.h
++++ b/arch/jitterentropy-base-windows.h
+@@ -154,6 +154 @@
+-	GetProcessWorkingSetSize(GetCurrentProcess(), &minWS, &maxWS);
+-	if (maxWS < JENT_SECURE_MEMORY_SIZE_MAX && !SetProcessWorkingSetSizeEx(
+-		GetCurrentProcess(),
+-		JENT_SECURE_MEMORY_SIZE_MAX / 2, JENT_SECURE_MEMORY_SIZE_MAX,
+-		QUOTA_LIMITS_HARDWS_MIN_ENABLE
+-	)) {
++	if (!GetProcessWorkingSetSize(GetCurrentProcess(), &minWS, &maxWS))
+@@ -160,0 +156,8 @@
++	if (minWS < JENT_SECURE_MEMORY_SIZE_MAX) {
++		if (maxWS > SIZE_MAX - JENT_SECURE_MEMORY_SIZE_MAX)
++			goto out;
++		minWS += JENT_SECURE_MEMORY_SIZE_MAX;
++		maxWS += JENT_SECURE_MEMORY_SIZE_MAX;
++		if (!SetProcessWorkingSetSizeEx(GetCurrentProcess(), minWS, maxWS,
++					     QUOTA_LIMITS_HARDWS_MIN_ENABLE))
++			goto out;
+@@ -168 +171 @@
+-		free(tmp);
++		VirtualFree(tmp, 0, MEM_RELEASE);
+@@ -328 +330,0 @@
+-

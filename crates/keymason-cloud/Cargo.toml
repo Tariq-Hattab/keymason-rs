@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+[package]
+name = "keymason-cloud"
+description = "Wrap, unwrap, MAC and sign with Google Cloud KMS, AWS KMS and Azure Key Vault through each cloud's own command-line tool, and Google Cloud KMS ML-DSA signing over its REST API"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+keymason = { workspace = true }
+keymason-tls = { workspace = true }
+openssl = "0.10"
+process-wrap = { version = "11", default-features = false, features = ["std", "job-object", "creation-flags", "kill-on-drop", "process-group"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+hex = "0.4"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+webpki-root-certs = "1"
+which = "8"
+zeroize = { version = "1", features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[lints]
+workspace = true

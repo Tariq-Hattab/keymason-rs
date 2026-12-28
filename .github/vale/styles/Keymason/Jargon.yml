@@ -1,0 +1,8 @@
+extends: existence
+message: "Replace '%s' with the name of the component or setting."
+level: error
+ignorecase: true
+tokens:
+  - ambient
+  - native
+  - target-prefixed

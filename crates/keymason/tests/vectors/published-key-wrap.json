@@ -1,0 +1,191 @@
+{
+  "notes": "source_case names each case: for RFC 3394 the section title as written, for RFC 5649 the sentence that introduces the example, for NIST the file inside kwtestvectors.zip with its section and COUNT, and for OpenSSL the line of the case's Cipher keyword and the comment above it, which names the NIST file the case was copied from. Line numbers are those of the files whose sha256 is given. OpenSSL's cases keep its cipher names; the RFCs and the NIST files name no cipher, so their algorithm is the name this library uses: AES-128-WRAP, AES-192-WRAP and AES-256-WRAP for RFC 3394 (key wrap), AES-xxx-WRAP-PAD for RFC 5649 and the NIST KWP files (key wrap with padding), after the size of the key-encryption key. key_hex is the key-encryption key (KEK in the RFCs, K in the NIST files, Key in OpenSSL's); for encrypt cases data_hex is the key data (P, Plaintext) and expected_data_hex the wrapped result (C, Ciphertext), and the other way round for decrypt cases. Hex is written in lower case. purpose is this library's own label.",
+  "sources": [
+    {
+      "id": "rfc3394",
+      "url": "https://www.rfc-editor.org/rfc/rfc3394.txt",
+      "sha256": "faa400c69c22e5f4a911222dc19c17091931a4b8c0658adc7011163e63b253ff",
+      "license": "RFC 3394 section 9 (Full Copyright Statement) allows copies that keep its copyright notice and that paragraph.",
+      "copyright": "Copyright (C) The Internet Society (2002). All Rights Reserved."
+    },
+    {
+      "id": "rfc5649",
+      "url": "https://www.rfc-editor.org/rfc/rfc5649.txt",
+      "sha256": "5555b0a3a22543985d56c2136c8ad3c5c3bf30835638006d56096b84ffb63a91",
+      "license": "Use is governed by BCP 78 and the IETF Trust's Legal Provisions Relating to IETF Documents (https://trustee.ietf.org/license-info)",
+      "copyright": "Copyright (c) 2009 IETF Trust and the persons identified as the document authors. All rights reserved."
+    },
+    {
+      "id": "nist-sp800-38f-cavp",
+      "url": "https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/kwtestvectors.zip",
+      "sha256": "04a4a82e4de65bca505125295003f9c75a5a815afda046dc83661b8b580dfdf3",
+      "file_sha256": {
+        "kwtestvectors/KWP_AD_128_inv.txt": "8544b621ecb3eeab59d72b609656d9671be1988554091d6b10b4b8cbcbf6fd41",
+        "kwtestvectors/KWP_AD_192_inv.txt": "cbff64c0c768fa7cad6ba42817b548c9003a2686002f8186e86fa2c34620da93",
+        "kwtestvectors/KWP_AD_256_inv.txt": "df8f975cee68d12e49bf2fb57c643d2099d22a491a9c54f53ef401442db90b0f",
+        "kwtestvectors/KWP_AE_128.txt": "1ef311cb2071e8c24a715d38d3ebb81255c3bf0ef6535fc67a3709d140144695",
+        "kwtestvectors/KWP_AE_128_inv.txt": "0f44f1cce1fd03abe635e23b0571805b3978881d114ad1fcdcf6cee01205555c",
+        "kwtestvectors/KWP_AE_192.txt": "5ed966ca47760981d8d78119ddda3c532f26f4c68bd1f6324e953fb409815ddc",
+        "kwtestvectors/KWP_AE_192_inv.txt": "94383260735a7d0182ed88bf7b0d3702ed4903f51cc1006cfbae5512cf0cba6b",
+        "kwtestvectors/KWP_AE_256.txt": "7a9566c73d10f866812d2ce2391b0b3c80b8bea0269b1103d6aab60dacf5f6e4",
+        "kwtestvectors/KWP_AE_256_inv.txt": "bf3f35e1b25eaf708869bc405f40c3f36bd06c77701c3f73d13df54dd0064831",
+        "kwtestvectors/KW_AD_128_inv.txt": "182b026833f436e9b7d369f20b55634bb55d2b8105d3e7d07ed9cc582c55b796",
+        "kwtestvectors/KW_AD_192_inv.txt": "126e6d2955cada6f6bb055f58491c3738feea48d0e16890faf027591a6644336",
+        "kwtestvectors/KW_AD_256_inv.txt": "44c9c6c947c352cb2ae1907cff9d3c9272c93ffe1bcc4068d8f772e8e0eda218",
+        "kwtestvectors/KW_AE_128_inv.txt": "22bb085a98040e6c75b7e35b4141d73ba003260b07d1dd1a7e01d15646ac981e",
+        "kwtestvectors/KW_AE_192_inv.txt": "8c5db8e4ad565c44c273ff3f464c06b031cb16b64401583455ea3d1969ae0e1c",
+        "kwtestvectors/KW_AE_256_inv.txt": "16921ba8f32e61742a9ec9517b21310345e7dcbc1e4f7372c9a2bea6c2827d46"
+      },
+      "license": "Not subject to copyright protection in the United States (17 U.S.C. §105); may be subject to foreign copyright. See https://www.nist.gov/open/license",
+      "copyright": "National Institute of Standards and Technology (NIST)",
+      "changes": "Changed by Keymason, last on 2026-12-19: the cases used are copied into this JSON file; the notes and adaptation say how."
+    },
+    {
+      "id": "openssl-3.1.2-evpciph-aes-wrap",
+      "url": "https://github.com/openssl/openssl/blob/openssl-3.1.2/test/recipes/30-test_evp_data/evpciph_aes_wrap.txt",
+      "sha256": "33db6332870dc26cc2c878df4d41daf9bc4ca9f3a364b1d51da090646f61187a",
+      "license": "Licensed under the Apache License 2.0 (the \"License\"). You may not use this file except in compliance with the License. You can obtain a copy in the file LICENSE in the source distribution or at https://www.openssl.org/source/license.html",
+      "copyright": "Copyright 2020-2021 The OpenSSL Project Authors. All Rights Reserved."
+    }
+  ],
+  "vectors": [
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.1 Wrap 128 bits of Key Data with a 128-bit KEK (line 421)",
+      "request": {"algorithm":"AES-128-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f","data_hex":"00112233445566778899aabbccddeeff","purpose":"key-wrap"},
+      "expected_data_hex": "1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5"
+    },
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.2 Wrap 128 bits of Key Data with a 192-bit KEK (line 587)",
+      "request": {"algorithm":"AES-192-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f1011121314151617","data_hex":"00112233445566778899aabbccddeeff","purpose":"key-wrap"},
+      "expected_data_hex": "96778b25ae6ca435f92b5b97c050aed2468ab8a17ad84e5d"
+    },
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.3 Wrap 128 bits of Key Data with a 256-bit KEK (line 756)",
+      "request": {"algorithm":"AES-256-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f","data_hex":"00112233445566778899aabbccddeeff","purpose":"key-wrap"},
+      "expected_data_hex": "64e8c3f9ce0f5ba263e9777905818a2a93c8191e7d6e8ae7"
+    },
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.4 Wrap 192 bits of Key Data with a 192-bit KEK (line 923)",
+      "request": {"algorithm":"AES-192-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f1011121314151617","data_hex":"00112233445566778899aabbccddeeff0001020304050607","purpose":"key-wrap"},
+      "expected_data_hex": "031d33264e15d33268f24ec260743edce1c6c7ddee725a936ba814915c6762d2"
+    },
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.5 Wrap 192 bits of Key Data with a 256-bit KEK (line 1295)",
+      "request": {"algorithm":"AES-256-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f","data_hex":"00112233445566778899aabbccddeeff0001020304050607","purpose":"key-wrap"},
+      "expected_data_hex": "a8f9bc1612c68b3ff6e6f4fbe30e71e4769c8b80a32cb8958cd5d17d6b254da1"
+    },
+    {
+      "source_id": "rfc3394",
+      "source_case": "Section 4.6 Wrap 256 bits of Key Data with a 256-bit KEK (line 1661)",
+      "request": {"algorithm":"AES-256-WRAP","action":"encrypt","key_hex":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f","data_hex":"00112233445566778899aabbccddeeff000102030405060708090a0b0c0d0e0f","purpose":"key-wrap"},
+      "expected_data_hex": "28c9f404c4b810f4cbccb35cfb87f8263f5786e2d80ed326cbc7f0e71a99f43bfb988b9b7a02dd21"
+    },
+    {
+      "source_id": "rfc5649",
+      "source_case": "Section 6, Padded Key Wrap Examples (line 311): \"The first example wraps 20 octets of key data with a 192-bit KEK.\" (line 318)",
+      "request": {"algorithm":"AES-192-WRAP-PAD","action":"encrypt","key_hex":"5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8","data_hex":"c37b7e6492584340bed12207808941155068f738","purpose":"key-wrap"},
+      "expected_data_hex": "138bdeaa9b8fa7fc61f97742e72248ee5ae6ae5360d1ae6a5f54f373fa543b6a"
+    },
+    {
+      "source_id": "rfc5649",
+      "source_case": "Section 6, Padded Key Wrap Examples (line 311): \"The second example wraps 7 octets of key data with a 192-bit KEK.\" (line 327)",
+      "request": {"algorithm":"AES-192-WRAP-PAD","action":"encrypt","key_hex":"5840df6e29b02af1ab493b705bf16ea1ae8338f4dcc176a8","data_hex":"466f7250617369","purpose":"key-wrap"},
+      "expected_data_hex": "afbeb0f07dfbf5419200f2ccb50bb24f"
+    },
+    {
+      "source_id": "nist-sp800-38f-cavp",
+      "source_case": "KWP_AE_128.txt [PLAINTEXT LENGTH = 8] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-128-WRAP-PAD","action":"encrypt","key_hex":"6decf10a1caf8e3b80c7a4be8c9c84e8","data_hex":"49","purpose":"key-wrap"},
+      "expected_data_hex": "01a7d657fc4a5b216f261cca4d052c2b"
+    },
+    {
+      "source_id": "nist-sp800-38f-cavp",
+      "source_case": "KWP_AE_192.txt [PLAINTEXT LENGTH = 8] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-192-WRAP-PAD","action":"encrypt","key_hex":"9ca11078baebc1597a68ce2fe3fc79a201626575252b8860","data_hex":"76","purpose":"key-wrap"},
+      "expected_data_hex": "866bc0ae30e290bb20a0dab31a6e7165"
+    },
+    {
+      "source_id": "nist-sp800-38f-cavp",
+      "source_case": "KWP_AE_256.txt [PLAINTEXT LENGTH = 8] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-256-WRAP-PAD","action":"encrypt","key_hex":"95da2700ca6fd9a52554ee2a8df1386f5b94a1a60ed8a4aef60a8d61ab5f225a","data_hex":"d1","purpose":"key-wrap"},
+      "expected_data_hex": "06ba7ae6f3248cfdcf267507fa001bc4"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 75, under # KW_AD_128_inv; copied from KW_AD_128_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-128-WRAP-INV","action":"decrypt","key_hex":"7aa9e9e3c6b2916b4b62ac06074d14e8","data_hex":"110f6ba8d4aa2a24f0abfd2cd351ebb6cdfafb35941bbe33","purpose":"key-wrap"},
+      "expected_data_hex": "77a44e843e1f85707cc7e149e5f873be"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 100, under # KW_AD_192_inv; copied from KW_AD_192_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-192-WRAP-INV","action":"decrypt","key_hex":"fd9f4c93416fe7cb53002a5b011a2d4695ec64460af59826","data_hex":"5e25074c8d7e82f0224c151db4af874578d55dfa5cc98952","purpose":"key-wrap"},
+      "expected_data_hex": "1097eb6e48232f5c5f15fb5d1c8b5f44"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 107, under # KW_AD_256_inv; copied from KW_AD_256_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-256-WRAP-INV","action":"decrypt","key_hex":"d660410f4c4eeb7b0f9dfb7b5dcd4eabac1cfcbb072b1825c96026f6a64dd7dd","data_hex":"157629ebd041bf5b9f354bbda3a4906e7ec84cac6d7d7702","purpose":"key-wrap"},
+      "expected_data_hex": "4142bea750ab0f332e9ea5185157af13"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 114, under # KW_AE_128_inv; copied from KW_AE_128_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-128-WRAP-INV","action":"encrypt","key_hex":"e88ba734ea243480a6129366753b58eb","data_hex":"d140ac16a44c1c2b3f47037ea8898a3e","purpose":"key-wrap"},
+      "expected_data_hex": "600861ee14320006f0ae55c46d5e1ebf3303751df7f038df"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 120, under # KW_AE_192_inv; copied from KW_AE_192_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-192-WRAP-INV","action":"encrypt","key_hex":"370c715135b44eb3773b1aff833bcd28b59aee866d4a36b3","data_hex":"eae0f60f1cf33d5b75869e84c764a04e","purpose":"key-wrap"},
+      "expected_data_hex": "ea4ba4add8add19950ca491d109ffa08f90312693055677a"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 126, under # KW_AE_256_inv; copied from KW_AE_256_inv.txt [PLAINTEXT LENGTH = 128] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-256-WRAP-INV","action":"encrypt","key_hex":"de982f7c871f78e37462e2f48a62eecb2da81a10799c6ebf2bee8c786b624b0e","data_hex":"ecafc437d9f1643c7645c2416c14c003","purpose":"key-wrap"},
+      "expected_data_hex": "aec02ddb3f6de1f99103c6042dfc9001eb3cf56d9c2a11f7"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 132, under # KWP_AD_128_inv; copied from KWP_AD_128_inv.txt [PLAINTEXT LENGTH = 8] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-128-WRAP-PAD-INV","action":"decrypt","key_hex":"7877f11e1a2d530a0b27274d4e6d7f2c","data_hex":"ea53d73d75f5f0642c64d4715d1c131a","purpose":"key-wrap"},
+      "expected_data_hex": "52"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 145, under # KWP_AD_192_inv; copied from KWP_AD_192_inv.txt [PLAINTEXT LENGTH = 8] COUNT = 1 (line 14)",
+      "request": {"algorithm":"AES-192-WRAP-PAD-INV","action":"decrypt","key_hex":"427c6c0a2cc30bbe0cd9fc6b11c29f8cfe64df6ab0379433","data_hex":"f5dcb63193a377a526db98a852db6099","purpose":"key-wrap"},
+      "expected_data_hex": "98"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 152, under # KWP_AD_256_inv; copied from KWP_AD_256_inv.txt [PLAINTEXT LENGTH = 64] COUNT = 1 (line 516)",
+      "request": {"algorithm":"AES-256-WRAP-PAD-INV","action":"decrypt","key_hex":"48658f36aa5e24621f86fa6db06487bd635b18ff87704431a1c42cd145115c51","data_hex":"6990b3b115563ef6a0884a110a393ee4","purpose":"key-wrap"},
+      "expected_data_hex": "16700199665ff161"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 159, under # KWP_AE_128_inv; copied from KWP_AE_128_inv.txt [PLAINTEXT LENGTH = 8] COUNT = 0 (line 9)",
+      "request": {"algorithm":"AES-128-WRAP-PAD-INV","action":"encrypt","key_hex":"1c321a356b0ee25e30de2d618c1facbe","data_hex":"42","purpose":"key-wrap"},
+      "expected_data_hex": "3ddf22da3080a1a5252574c76f833790"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 165, under # KWP_AE_192_inv; copied from KWP_AE_192_inv.txt [PLAINTEXT LENGTH = 72] COUNT = 0 (line 1013)",
+      "request": {"algorithm":"AES-192-WRAP-PAD-INV","action":"encrypt","key_hex":"fe3fe235bb36dcf03f01cbf32cc98a3abf10ab3d608d3b30","data_hex":"1d2b7fc29991bafaf7","purpose":"key-wrap"},
+      "expected_data_hex": "c11afb3c0de263dfb9b672a5f81fe0b9acfe9c407691f332"
+    },
+    {
+      "source_id": "openssl-3.1.2-evpciph-aes-wrap",
+      "source_case": "evpciph_aes_wrap.txt line 171, under # KWP_AE_256_inv; copied from KWP_AE_256_inv.txt [PLAINTEXT LENGTH = 248] COUNT = 0 (line 1515)",
+      "request": {"algorithm":"AES-256-WRAP-PAD-INV","action":"encrypt","key_hex":"148a3fa618a6998c30b9f0f67922354a3747f2fa2e4d2e0b7af9582d6f548fee","data_hex":"441125592acf9e5208dcd558a7ac0034d15530dbad7a2913963da0cbf60aa3","purpose":"key-wrap"},
+      "expected_data_hex": "23f26a9476829885055694062c89b86399e8d6125509c9e88bb0a5b5113f4bfc8d34a62cba3c9eee"
+    }
+  ]
+}

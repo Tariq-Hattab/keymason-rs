@@ -1,0 +1,126 @@
+{
+  "source": "https://github.com/openssl/openssl/blob/openssl-3.1.2/test/recipes/30-test_evp_data/evpmd_sha.txt",
+  "source_sha256": "3c97b1e7d2383c696fb6136f648befceb3ba7eec88151de60374d78d7438f355",
+  "copyright": "Copyright 2001-2020 The OpenSSL Project Authors. All Rights Reserved.",
+  "license": "Licensed under the Apache License 2.0 (the \"License\"). You may not use this file except in compliance with the License. You can obtain a copy in the file LICENSE in the source distribution or at https://www.openssl.org/source/license.html",
+  "notes": "The first test case for each digest in evpmd_sha.txt; source_line is the line of its Digest keyword. algorithm is OpenSSL's Digest name, data_hex is its Input written as hex, output_bytes is the length of its Output, and expected_hex is its Output in lower case. Expected outputs are copied from OpenSSL's file, not computed by this library. The cases at lines 286 and 290, under the title \"Case insensitive digest tests\", write the names Sha3-256 and shA512; they are later cases of digests already used and are not copied.",
+  "vectors": [
+    {
+      "source_line": 17,
+      "request": {
+        "algorithm": "SHA1",
+        "data_hex": "616263",
+        "output_bytes": 20
+      },
+      "expected_hex": "a9993e364706816aba3e25717850c26c9cd0d89d"
+    },
+    {
+      "source_line": 31,
+      "request": {
+        "algorithm": "SHA224",
+        "data_hex": "616263",
+        "output_bytes": 28
+      },
+      "expected_hex": "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"
+    },
+    {
+      "source_line": 45,
+      "request": {
+        "algorithm": "SHA256",
+        "data_hex": "616263",
+        "output_bytes": 32
+      },
+      "expected_hex": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    },
+    {
+      "source_line": 61,
+      "request": {
+        "algorithm": "SHA384",
+        "data_hex": "616263",
+        "output_bytes": 48
+      },
+      "expected_hex": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+    },
+    {
+      "source_line": 75,
+      "request": {
+        "algorithm": "SHA512",
+        "data_hex": "616263",
+        "output_bytes": 64
+      },
+      "expected_hex": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+    },
+    {
+      "source_line": 92,
+      "request": {
+        "algorithm": "SHA512-224",
+        "data_hex": "",
+        "output_bytes": 28
+      },
+      "expected_hex": "6ed0dd02806fa89e25de060c19d3ac86cabb87d6a0ddd05c333b84f4"
+    },
+    {
+      "source_line": 122,
+      "request": {
+        "algorithm": "SHA512-256",
+        "data_hex": "",
+        "output_bytes": 32
+      },
+      "expected_hex": "c672b8d1ef56ed28ab87c3622c5114069bdd3ad7b8f9737498d0c01ecef0967a"
+    },
+    {
+      "source_line": 160,
+      "request": {
+        "algorithm": "SHA3-224",
+        "data_hex": "",
+        "output_bytes": 28
+      },
+      "expected_hex": "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7"
+    },
+    {
+      "source_line": 178,
+      "request": {
+        "algorithm": "SHA3-256",
+        "data_hex": "",
+        "output_bytes": 32
+      },
+      "expected_hex": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+    },
+    {
+      "source_line": 196,
+      "request": {
+        "algorithm": "SHA3-384",
+        "data_hex": "",
+        "output_bytes": 48
+      },
+      "expected_hex": "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004"
+    },
+    {
+      "source_line": 214,
+      "request": {
+        "algorithm": "SHA3-512",
+        "data_hex": "",
+        "output_bytes": 64
+      },
+      "expected_hex": "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26"
+    },
+    {
+      "source_line": 231,
+      "request": {
+        "algorithm": "SHAKE128",
+        "data_hex": "",
+        "output_bytes": 512
+      },
+      "expected_hex": "7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef263cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e235b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea17cda7cfad765f5623474d368ccca8af0007cd9f5e4c849f167a580b14aabdefaee7eef47cb0fca9767be1fda69419dfb927e9df07348b196691abaeb580b32def58538b8d23f87732ea63b02b4fa0f4873360e2841928cd60dd4cee8cc0d4c922a96188d032675c8ac850933c7aff1533b94c834adbb69c6115bad4692d8619f90b0cdf8a7b9c264029ac185b70b83f2801f2f4b3f70c593ea3aeeb613a7f1b1de33fd75081f592305f2e4526edc09631b10958f464d889f31ba010250fda7f1368ec2967fc84ef2ae9aff268e0b1700affc6820b523a3d917135f2dff2ee06bfe72b3124721d4a26c04e53a75e30e73a7a9c4a95d91c55d495e9f51dd0b5e9d83c6d5e8ce803aa62b8d654db53d09b8dcff273cdfeb573fad8bcd45578bec2e770d01efde86e721a3f7c6cce275dabe6e2143f1af18da7efddc4c7b70b5e345db93cc936bea323491ccb38a388f546a9ff00dd4e1300b9b2153d2041d205b443e41b45a653f2a5c4492c1add544512dda2529833462b71a41a45be97290b6f"
+    },
+    {
+      "source_line": 248,
+      "request": {
+        "algorithm": "SHAKE256",
+        "data_hex": "",
+        "output_bytes": 512
+      },
+      "expected_hex": "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762fd75dc4ddd8c0f200cb05019d67b592f6fc821c49479ab48640292eacb3b7c4be141e96616fb13957692cc7edd0b45ae3dc07223c8e92937bef84bc0eab862853349ec75546f58fb7c2775c38462c5010d846c185c15111e595522a6bcd16cf86f3d122109e3b1fdd943b6aec468a2d621a7c06c6a957c62b54dafc3be87567d677231395f6147293b68ceab7a9e0c58d864e8efde4e1b9a46cbe854713672f5caaae314ed9083dab4b099f8e300f01b8650f1f4b1d8fcf3f3cb53fb8e9eb2ea203bdc970f50ae55428a91f7f53ac266b28419c3778a15fd248d339ede785fb7f5a1aaa96d313eacc890936c173cdcd0fab882c45755feb3aed96d477ff96390bf9a66d1368b208e21f7c10d04a3dbd4e360633e5db4b602601c14cea737db3dcf722632cc77851cbdde2aaf0a33a07b373445df490cc8fc1e4160ff118378f11f0477de055a81a9eda57a4a2cfb0c83929d310912f729ec6cfa36c6ac6a75837143045d791cc85eff5b21932f23861bcf23a52b5da67eaf7baae0f5fb1369db78f3ac45f8c4ac5671d85735cdddb09d2b1e34a1fc066ff4a162cb263d6541274ae2fcc865f618abe27c124cd8b074ccd516301b91875824d09958f341ef274bdab0bae316339894304e35877b0c28a9b1fd166c796b9cc258a064a8f57e27f2a"
+    }
+  ]
+}

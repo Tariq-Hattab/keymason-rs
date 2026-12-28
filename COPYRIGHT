@@ -1,0 +1,17 @@
+Copyright 2026 Tariq Hattab and the Keymason contributors
+
+Contributors retain copyright in their work. You may use Keymason under
+the Apache License 2.0 or the MIT License. Both texts are in LICENSES/.
+
+Third-party material retains its original terms. REUSE.toml and the
+SPDX headers identify the licenses for files in this repository.
+
+The patches in crates/keymason-sys modify OpenSSL, Jitterentropy and
+SoftHSM2. See crates/keymason-sys/NOTICES/ for their attribution and terms.
+
+The test vectors in crates/keymason/tests/vectors/ identify the original
+OpenSSL, NIST and RFC sources and describe the changes made to each case.
+Their license texts are in crates/keymason/LICENSES/.
+
+The Vale rules in .github/vale/styles/Slop/ are from vale-llm-slop,
+copyright 2026 Grant Mercer, under the MIT License.

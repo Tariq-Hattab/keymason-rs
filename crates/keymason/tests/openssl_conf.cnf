@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+openssl_conf = init
+[init]
+alg_section = evp
+[evp]
+default_properties = provider=keymason-openssl-conf-test

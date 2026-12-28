@@ -1,0 +1,101 @@
+--- a/cmake/modules/CompilerOptions.cmake
++++ b/cmake/modules/CompilerOptions.cmake
+@@ -86,7 +86,7 @@
+ if(DISABLE_NON_PAGED_MEMORY)
+     message(STATUS "non-paged-memory disabled")
+ else(DISABLE_NON_PAGED_MEMORY)
+-    set(SENSITIVE_NON_PAGE 1)
++    set(SENSITIVE_NON_PAGED 1)
+     check_include_files(sys/mman.h HAVE_SYS_MMAN_H)
+     execute_process(COMMAND bash -c "ulimit -l"
+                     OUTPUT_VARIABLE MLOCK_SIZE
+--- a/config.h.in.cmake
++++ b/config.h.in.cmake
+@@ -121,7 +121,7 @@
+ #cmakedefine PACKAGE_VERSION "@PACKAGE_VERSION@"
+ 
+ /* Non-paged memory for secure storage */
+-#cmakedefine SENSITIVE_NON_PAGE @SENSITIVE_NON_PAGE@
++#cmakedefine SENSITIVE_NON_PAGED @SENSITIVE_NON_PAGED@
+ 
+ /* Define to 1 if you have the ANSI C header files.
+  *
+--- a/src/lib/data_mgr/SecureAllocator.h
++++ b/src/lib/data_mgr/SecureAllocator.h
+@@ -36,13 +36,14 @@
+ #ifndef _SOFTHSM_V2_SECUREALLOCATOR_H
+ #define _SOFTHSM_V2_SECUREALLOCATOR_H
+ 
++#include "config.h"
+ #include <limits>
++#include <new>
+ #include <stdlib.h>
+ #include <string.h>
+ #if defined(SENSITIVE_NON_PAGED) && !defined(_WIN32)
+ #include <sys/mman.h>
+ #endif // SENSITIVE_NON_PAGED
+-#include "config.h"
+ #include "log.h"
+ #include "SecureMemoryRegistry.h"
+ 
+@@ -106,26 +107,19 @@
+ 		{
+ 			ERROR_MSG("Out of memory");
+ 
+-			return NULL;
++			throw std::bad_alloc();
+ 		}
+ 
+-		// Lock the memory so it doesn't get swapped out
++		// Lock the memory so it doesn't get swapped out. Past the locked
++		// memory limit the memory stays pageable, since a container may
++		// not hold a null pointer.
+ #ifndef _WIN32
+ 		if (mlock((const void*) r, n * sizeof(T)) != 0)
+ #else
+ 		if (VirtualLock((const void*) r, n * sizeof(T)) == 0)
+ #endif
+ 		{
+-			ERROR_MSG("Could not allocate non-paged memory for secure storage");
+-
+-			// Hmmm... best to not return any allocated space in this case
+-#ifndef _WIN32
+-			free(r);
+-#else
+-			VirtualFree((const void*) r, 0, MEM_RELEASE);
+-#endif
+-
+-			return NULL;
++			WARNING_MSG("Could not lock secure storage in memory");
+ 		}
+ 
+ 		// Register the memory in the secure memory registry
+--- a/src/lib/data_mgr/salloc.cpp
++++ b/src/lib/data_mgr/salloc.cpp
+@@ -58,23 +58,15 @@
+ 		return NULL;
+ 	}
+ 
+-	// Lock the memory so it doesn't get swapped out
++	// Lock the memory so it doesn't get swapped out. Past the locked memory
++	// limit the memory stays pageable, as with the C++ allocator.
+ #ifndef _WIN32
+ 	if (mlock((const void*) ptr, len) != 0)
+ #else
+ 	if (VirtualLock((const void*) r, n * sizeof(T)) == 0)
+ #endif
+ 	{
+-		ERROR_MSG("Could not allocate non-paged memory for secure storage");
+-
+-		// Hmmm... best to not return any allocated space in this case
+-#ifndef _WIN32
+-		free(ptr);
+-#else
+-		VirtualFree((const void*) pre, 0, MEM_RELEASE);
+-#endif
+-
+-		return NULL;
++		WARNING_MSG("Could not lock secure storage in memory");
+ 	}
+ 
+ 	// Register the memory in the secure memory registry

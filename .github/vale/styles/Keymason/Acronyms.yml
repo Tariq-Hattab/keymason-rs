@@ -1,0 +1,94 @@
+# Every acronym is spelled out at its first use in a file, with the acronym
+# after it in brackets, such as "key-based key derivation function (KBKDF)".
+# Vale reads a file one comment block or paragraph at a time. A use is
+# flagged when no block up to and including its own block defines it.
+# A plural such as "PINs" is not checked. The singular form is. A hyphenated
+# definition such as "(ML-DSA)" or "(XAES-256-GCM)" defines each of its
+# acronyms.
+# Each exception is quoted, since YAML reads a bare NULL as an empty value.
+# The rule ignores the Keymason vocabulary, so a word listed there for the
+# spelling check still needs its definition here.
+extends: conditional
+message: "Spell out '%s' at its first use in this file, with the acronym in brackets after the full name."
+level: warning
+vocab: false
+first: '\b([A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)\b'
+second: '\(([A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)(?:-[0-9]+)?(?:-([A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)(?:-[0-9]+)?)?(?:-([A-Z][A-Z0-9]*[A-Z][A-Z0-9]*)(?:-[0-9]+)?)?s?\)'
+exceptions:
+  # Terms a general reader already knows
+  - 'AES'
+  - 'API'
+  - 'ASCII'
+  - 'CPU'
+  - 'DER'
+  - 'DNS'
+  - 'FIPS'
+  - 'HMAC'
+  - 'HTML'
+  - 'HTTP'
+  - 'HTTPS'
+  - 'ID'
+  - 'IP'
+  - 'JSON'
+  - 'OS'
+  - 'PATH'
+  - 'PEM'
+  - 'PIN'
+  - 'RSA'
+  - 'SHA'
+  - 'SHA1'
+  - 'SHA256'
+  - 'SHA384'
+  - 'SHA512'
+  - 'SSH'
+  - 'TCP'
+  - 'TLS'
+  - 'URL'
+  - 'UTC'
+  - 'UTF'
+  # Names of licenses, companies, products, algorithms and protocols
+  - 'AMD'
+  - 'BLAKE3'
+  - 'EPYC'
+  - 'GNU'
+  - 'MATLAB'
+  - 'MIT'
+  - 'QUIC'
+  # OpenSSL function and module prefixes
+  - 'BIO'
+  - 'CONF'
+  - 'EVP'
+  - 'OSSL'
+  # Markers that open a Rust comment
+  - 'FIXME'
+  - 'SAFETY'
+  - 'TODO'
+  # Names of characters
+  - 'DEL'
+  - 'NUL'
+  - 'NULL'
+  # ASN.1 type names and the words of a PEM label
+  - 'BIT'
+  - 'INTEGER'
+  - 'KEY'
+  - 'OCTET'
+  - 'PUBLIC'
+  - 'SEQUENCE'
+  - 'STRING'
+  # Windows account names
+  - 'NT'
+  - 'OWNER'
+  - 'RIGHTS'
+  - 'SERVICE'
+  - 'SYSTEM'
+  # Smart card command names
+  - 'AUTHENTICATE'
+  - 'GENERAL'
+  - 'GET'
+  - 'METADATA'
+  - 'RESPONSE'
+  - 'SERIAL'
+  - 'VERIFY'
+  # Results in published test vectors
+  - 'FAIL'
+  - 'PASS'

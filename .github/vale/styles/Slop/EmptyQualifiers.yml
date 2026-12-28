@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Grant Mercer
+# SPDX-License-Identifier: MIT
+# From vale-llm-slop v0.1.0, https://github.com/Syntaf/vale-llm-slop
+# "The appropriate handler" leaves out which condition selects the handler.
+extends: existence
+message: "Replace '%s' with the specific condition or omit it."
+link: https://github.com/Syntaf/vale-llm-slop#slopemptyqualifiers
+level: warning
+ignorecase: true
+nonword: true
+tokens:
+  - '\bthe\s+(?:given|specified|appropriate|relevant|necessary|proper|desired|corresponding|requested|provided|underlying)\s+\w+'
+  - '\bany\s+necessary\s+\w+'
+  - '\bvarious\s+(?!reasons\b)\w+'
+  - '\bas\s+(?:appropriate|needed)\b'
+  - '\bif\s+applicable\b'
+  - '\bwhere\s+appropriate\b'
+  - '\bproperly\s+(?:configured|formatted|initialized|handled)\b'

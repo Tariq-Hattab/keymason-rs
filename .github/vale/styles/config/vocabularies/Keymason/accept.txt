@@ -1,0 +1,104 @@
+# Words Vale's spelling check accepts in Keymason prose.
+# Each line is a case-sensitive regular expression.
+# Function names, variables and commands are not listed here. They belong in
+# backticks, where no spell check runs.
+# Acronyms are not listed here either. The Keymason.Acronyms rule ignores this
+# list, and Vale's spelling check skips words in capitals.
+
+# Project
+[Kk]eymason(?:'s)?
+
+# Plurals and possessives of acronyms, such as PINs and CLI's
+[A-Z][A-Z0-9]*[A-Z][A-Z0-9]*(?:s|'s)
+
+# Cryptography terms
+[Cc]iphertexts?(?:'s)?
+[Pp]laintexts?
+[Kk]eystores?(?:'s)?
+[Cc]odebook
+[Kk]eystream
+[Ss]ubkeys?
+[Rr]ekey(?:s|ed|ing)?
+[Rr]ewrap(?:s|ped|ping)?
+[Rr]eencrypt
+[Uu]nkeyed
+[Dd]ecapsulat(?:e|es|ed|ion)
+[Nn]onces?
+[Pp]rehash(?:es|ed)?
+[Uu]npadded
+[Zz]eroization
+XORed
+Keccak
+
+# Software terms
+[Aa]sync
+[Cc]allsites?
+[Cc]anonicaliz(?:e|es|ed)
+[Cc]odecs?
+[Cc]onfig
+[Cc]ybersecurity
+[Dd]eserialization
+[Dd]octests?
+[Dd]umpable
+[Ff]uzzers?
+[Gg]etters?
+[Ii]nitializers?
+[Ll]ockfiles?
+[Ll]oopback
+[Mm]akefiles?
+[Mm]isconfigured
+[Mm]utex
+[Pp]arameteriz(?:e|es|ed)
+[Pp]ointee
+[Pp]reloaded
+[Rr]edirectors?
+[Rr]eparses?
+std(?:in|out|err)
+[Ss]ubtests?
+[Ss]ubtrees?
+[Tt]oolchains?
+[Uu]nencrypted
+[Uu]nescaped
+[Uu]nmaps?
+[Uu]npatched
+[Uu]nstaged
+[Uu]ntrusted
+
+# Products, libraries and authors
+actionlint
+Andrej
+Bellare
+botocore(?:'s)?
+Castagnoli
+Clippy
+cofactor
+CMake(?:'s)?
+Crockford
+cryptoki(?:'s)?
+Dockerfiles?
+gcloud(?:'s)?
+glibc(?:'s)?
+Jitterentropy(?:'s)?
+jom
+libcrypto(?:'s)?
+libFuzzer
+libssl
+Merkle
+Multiscale
+Namprempre
+Netwide
+NMake
+OAuth
+Ousterhout
+rustdoc
+rustfmt
+shfmt
+SQLCipher
+systemd(?:'s)?
+Tink
+Tokio
+Userspace
+Winsock
+Wycheproof(?:'s)?
+Xeon
+Yubico(?:'s)?

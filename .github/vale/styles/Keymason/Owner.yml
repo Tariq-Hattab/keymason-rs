@@ -1,0 +1,12 @@
+# "Owns" gives code a person's role: say what the code does (writes, reads,
+# checks, holds, decides).
+# A file's owner is the account that the operating system records for it, so
+# "owner", "owned by" and "root owns" are technical terms and pass.
+extends: existence
+message: "Owner '%s': say what the code does (writes, reads, checks, holds, decides)."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '(?<!\b(?:root|account|user|Administrators)\s+)\bowns\b'
+  - '\bowning\b'

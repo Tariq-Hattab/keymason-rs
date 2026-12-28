@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+set -eu
+
+git diff --cached --check
+gitleaks git \
+  --config .github/config/gitleaks.toml \
+  --pre-commit \
+  --staged \
+  --redact \
+  --no-banner
+
+if command -v python >/dev/null 2>&1; then
+  exec python -B .github/scripts/checks.py staged
+fi
+exec python3 -B .github/scripts/checks.py staged

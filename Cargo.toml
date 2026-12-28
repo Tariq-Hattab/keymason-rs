@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/keymason", "crates/keymason-tls", "crates/keymason-sys", "crates/keymason-cloud", "crates/keymason-keystore", "crates/keymason-cli"]
+
+[workspace.package]
+version = "0.12.0"
+authors = ["Tariq Hattab"]
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0 OR MIT"
+repository = "https://github.com/Tariq-Hattab/keymason-rs"
+
+[workspace.dependencies]
+serde_json = "1.0.157"
+keymason-sys = { path = "crates/keymason-sys", version = "=0.12.0" }
+keymason = { path = "crates/keymason", version = "=0.12.0" }
+keymason-tls = { path = "crates/keymason-tls", version = "=0.12.0" }
+keymason-cloud = { path = "crates/keymason-cloud", version = "=0.12.0" }
+keymason-keystore = { path = "crates/keymason-keystore", version = "=0.12.0", default-features = false }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+doc_markdown = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+too_long_first_doc_paragraph = "warn"
+doc_lazy_continuation = "warn"
+doc_overindented_list_items = "warn"
+needless_doctest_main = "warn"
+module_name_repetitions = "warn"
+module_inception = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+missing_crate_level_docs = "warn"
+bare_urls = "warn"
+invalid_html_tags = "warn"
+unescaped_backticks = "warn"

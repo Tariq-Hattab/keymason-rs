@@ -1,0 +1,5 @@
+--- a/Configurations/00-base-templates.conf
++++ b/Configurations/00-base-templates.conf
+@@ -110 +110 @@
+-                push(@libs, "-l:libjitterentropy.a") if !defined($disabled{jitter});
++                push(@libs, $withargs{jitter_lib}."/libjitterentropy.a") if !defined($disabled{jitter});

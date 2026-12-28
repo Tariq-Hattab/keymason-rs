@@ -1,0 +1,207 @@
+--- a/src/lib/object_store/Directory.cpp
++++ b/src/lib/object_store/Directory.cpp
+@@ -51,0 +52,123 @@
++#ifdef _WIN32
++#include <windows.h>
++#include <winternl.h>
++#include <stddef.h>
++#pragma comment(lib, "ntdll.lib")
++
++// A path checked before initialization can acquire a reparse point later.
++// Resolve the whole name relative to a drive root without following any
++// reparse. Use the returned handle for the actual operation, never a reopen.
++HANDLE openTokenPath(const std::string& path, DWORD access, ULONG creation, bool directory)
++{
++	std::wstring wide = softHSMWidePath(path);
++	for (auto& ch : wide)
++		if (ch == L'/') ch = L'\\';
++	if (wide.size() < 4 || wide.size() > 32767 ||
++	    !((wide[0] >= L'A' && wide[0] <= L'Z') || (wide[0] >= L'a' && wide[0] <= L'z')) ||
++	    wide[1] != L':' || wide[2] != L'\\' || wide.find(L':', 2) != std::wstring::npos ||
++	    wide.find(L'\0') != std::wstring::npos)
++		return INVALID_HANDLE_VALUE;
++	if (directory && wide.back() == L'\\') wide.pop_back();
++	for (size_t start = 3; ; )
++	{
++		const size_t end = wide.find(L'\\', start);
++		const std::wstring part = wide.substr(start, end - start);
++		if (part.empty() || part.back() == L'.' || part.back() == L' ')
++			return INVALID_HANDLE_VALUE;
++		if (end == std::wstring::npos) break;
++		start = end + 1;
++	}
++
++	HANDLE root = CreateFileW(wide.substr(0, 3).c_str(), FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
++		FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
++		FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++	if (root == INVALID_HANDLE_VALUE) return root;
++	UNICODE_STRING name = {};
++	name.Buffer = &wide[3];
++	name.Length = name.MaximumLength = static_cast<USHORT>((wide.size() - 3) * sizeof(wchar_t));
++	OBJECT_ATTRIBUTES attributes = {};
++	attributes.Length = sizeof(attributes);
++	attributes.RootDirectory = root;
++	attributes.ObjectName = &name;
++	attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE;
++	IO_STATUS_BLOCK io = {};
++	HANDLE handle = NULL;
++	NTSTATUS status = NtCreateFile(&handle, access | SYNCHRONIZE | FILE_READ_ATTRIBUTES,
++		&attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
++		creation, FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT |
++		(directory ? FILE_DIRECTORY_FILE : FILE_NON_DIRECTORY_FILE), NULL, 0);
++	CloseHandle(root);
++	if (status < 0)
++	{
++		SetLastError(RtlNtStatusToDosError(status));
++		return INVALID_HANDLE_VALUE;
++	}
++	BY_HANDLE_FILE_INFORMATION info;
++	if (!GetFileInformationByHandle(handle, &info) ||
++	    (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
++	    (!directory && info.nNumberOfLinks != 1))
++	{
++		CloseHandle(handle);
++		return INVALID_HANDLE_VALUE;
++	}
++	return handle;
++}
++
++// Keymason requires this entry point before passing any token path to
++// the module. A pre-patch module must never receive a checked tree.
++extern "C" __declspec(dllexport) unsigned long SoftHSM_CheckTokenDirectory(const char* path)
++{
++	try
++	{
++		if (!path) return 0;
++		HANDLE folder = openTokenPath(path, FILE_LIST_DIRECTORY, FILE_OPEN, true);
++		if (folder == INVALID_HANDLE_VALUE) return 0;
++		CloseHandle(folder);
++		return 1;
++	}
++	catch (...) { return 0; }
++}
++
++static bool removeTokenEntry(const std::string& path, bool directory)
++{
++	HANDLE handle = openTokenPath(path, DELETE, FILE_OPEN, directory);
++	if (handle == INVALID_HANDLE_VALUE) return false;
++	FILE_DISPOSITION_INFO disposition = { TRUE };
++	BOOL removed = SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition));
++	CloseHandle(handle);
++	return removed != FALSE;
++}
++
++static bool listTokenEntries(HANDLE handle, std::vector<std::string>& files, std::vector<std::string>& folders)
++{
++	alignas(FILE_ID_BOTH_DIR_INFO) unsigned char buffer[16384];
++	const size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
++	for (;;)
++	{
++		if (!GetFileInformationByHandleEx(handle, FileIdBothDirectoryInfo, buffer, sizeof(buffer)))
++			return GetLastError() == ERROR_NO_MORE_FILES;
++		for (size_t offset = 0; ; )
++		{
++			if (offset > sizeof(buffer) - header) return false;
++			const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(buffer + offset);
++			if (entry->FileNameLength > sizeof(buffer) - offset - header ||
++			    entry->FileNameLength % sizeof(wchar_t) != 0 ||
++			    (entry->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
++				return false;
++			std::wstring wide(entry->FileName, entry->FileNameLength / sizeof(wchar_t));
++			if (wide != L"." && wide != L"..")
++			{
++				std::string name;
++				if (wide.empty() || wide.find(L'\0') != std::wstring::npos ||
++				    !softHSMUtf8(wide.c_str(), name)) return false;
++				((entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? folders : files).push_back(name);
++			}
++			if (!entry->NextEntryOffset) break;
++			if (entry->NextEntryOffset < header + entry->FileNameLength ||
++			    entry->NextEntryOffset > sizeof(buffer) - offset ||
++			    entry->NextEntryOffset % alignof(FILE_ID_BOTH_DIR_INFO) != 0) return false;
++			offset += entry->NextEntryOffset;
++		}
++	}
++}
++#endif
+@@ -182,48 +305,5 @@
+-	// Enumerate the directory
+-	std::wstring pattern;
+-	intptr_t h;
+-	struct _wfinddata_t fi;
+-
+-	if ((path.back() == '/') || (path.back() == '\\'))
+-		pattern = softHSMWidePath(path + "*");
+-	else
+-		pattern = softHSMWidePath(path + "/*");
+-	memset(&fi, 0, sizeof(fi));
+-	h = _wfindfirst(pattern.c_str(), &fi);
+-	if (h == -1)
+-	{
+-		// empty directory
+-		if (errno == ENOENT)
+-			goto finished;
+-
+-		ERROR_MSG("Failed to open directory %s (%s)", path.c_str(), strerror(errno));
+-
+-		return false;
+-	}
+-
+-	// scan files & subdirs
+-	do {
+-		// Check if this is the . or .. entry
+-		if (!wcscmp(fi.name, L".") || !wcscmp(fi.name, L".."))
+-			continue;
+-
+-		std::string name;
+-		if (!softHSMUtf8(fi.name, name))
+-		{
+-			ERROR_MSG("Failed to read a name in directory %s", path.c_str());
+-			(void) _findclose(h);
+-
+-			return false;
+-		}
+-
+-		if ((fi.attrib & _A_SUBDIR) == 0)
+-			files.push_back(name);
+-		else
+-			subDirs.push_back(name);
+-
+-		memset(&fi, 0, sizeof(fi));
+-	} while (_wfindnext(h, &fi) == 0);
+-
+-	(void) _findclose(h);
+-
+-    finished:
++	HANDLE handle = openTokenPath(path, FILE_LIST_DIRECTORY, FILE_OPEN, true);
++	if (handle == INVALID_HANDLE_VALUE) return false;
++	bool listed = listTokenEntries(handle, files, subDirs);
++	CloseHandle(handle);
++	if (!listed) return false;
+@@ -248,1 +328,3 @@
+-	int rv = _wmkdir(softHSMWidePath(fullPath).c_str());
++	HANDLE folder = openTokenPath(fullPath, FILE_LIST_DIRECTORY, FILE_CREATE, true);
++	int rv = folder == INVALID_HANDLE_VALUE ? -1 : 0;
++	if (rv == 0) CloseHandle(folder);
+@@ -278,1 +360,1 @@
+-	if (_wrmdir(softHSMWidePath(fullPath).c_str()) != 0)
++	if (!removeTokenEntry(fullPath, true))
+@@ -301,1 +383,1 @@
+-	if (_wunlink(softHSMWidePath(fullPath).c_str()) != 0)
++	if (!removeTokenEntry(fullPath, false))
+--- a/src/lib/object_store/File.cpp
++++ b/src/lib/object_store/File.cpp
+@@ -44,0 +45,3 @@
++#include <windows.h>
++#include <winternl.h>
++HANDLE openTokenPath(const std::string& path, DWORD access, ULONG creation, bool directory);
+@@ -164,2 +167,1 @@
+-		HANDLE handle = CreateFileW(softHSMWidePath(path).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+-		                            disposition, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
++		HANDLE handle = openTokenPath(path, access, disposition == OPEN_ALWAYS ? FILE_OPEN_IF : FILE_OPEN, false);
+@@ -231,1 +233,4 @@
+-	return _waccess(softHSMWidePath(path).c_str(), 0) == 0;
++	HANDLE handle = openTokenPath(path, FILE_READ_ATTRIBUTES, FILE_OPEN, false);
++	if (handle == INVALID_HANDLE_VALUE) return false;
++	CloseHandle(handle);
++	return true;

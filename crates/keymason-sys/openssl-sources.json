@@ -1,0 +1,86 @@
+{
+  "libcrypto": {
+    "version": "3.5.9",
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+    "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+    "patches": [
+      {
+        "path": "third_party/patches/openssl-jitter-init-once.patch",
+        "sha256": "0ebb4f8f97b3f02cd7d9605b55d7d0809e1acf8297b96d6a1ccfef36a7a561b1"
+      },
+      {
+        "path": "third_party/patches/openssl-jitter-macos-link.patch",
+        "sha256": "954c788acbe28b72caad76676c5293fb1572b924f90fc1c534d8e65306dba89f",
+        "platforms": [
+          "macos"
+        ]
+      }
+    ]
+  },
+  "provider": {
+    "version": "3.5.9",
+    "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz",
+    "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a"
+  },
+  "jitterentropy": {
+    "version": "3.7.0",
+    "url": "https://github.com/smuellerDD/jitterentropy-library/archive/e783cf1c450bce4d72f95c9f9c84546a6094976a.tar.gz",
+    "commit": "e783cf1c450bce4d72f95c9f9c84546a6094976a",
+    "tree_sha256": "e34958739e8a97533a2c11e770f0b3084e33add717f86df9af20460fa46cd2de",
+    "patches": [
+      {
+        "path": "third_party/patches/jitterentropy-windows-memory.patch",
+        "sha256": "3b9dd80e2f878287f29e4f90204fefc5f859c5662f6d64e9588ea3a1aedce7a3",
+        "platforms": [
+          "windows"
+        ]
+      }
+    ]
+  },
+  "softhsm2": {
+    "version": "ad79831aee06c4c6bde13c3f14d9cc6c4913281f",
+    "url": "https://github.com/softhsm/SoftHSMv2/archive/ad79831aee06c4c6bde13c3f14d9cc6c4913281f.tar.gz",
+    "commit": "ad79831aee06c4c6bde13c3f14d9cc6c4913281f",
+    "tree_sha256": "996a77e8b803da4de34e1fe0e51eab1aae59e6d23e0d37ae2306c5f95dfd3e4b",
+    "patches": [
+      {
+        "path": "third_party/patches/softhsm2-evp-providers.patch",
+        "sha256": "af837eda743aca6731ebaba6c026629d925f8bd2aa9f25cb5a730bf8c26efe43"
+      },
+      {
+        "path": "third_party/patches/softhsm2-token-rekey.patch",
+        "sha256": "a7de101848fd8c5738ae37afc32a2293333931db6b9942dbfc6a50bd516ce8fa"
+      },
+      {
+        "path": "third_party/patches/softhsm2-untrusted-token-files.patch",
+        "sha256": "a85e9d71174df4d04aa6914a9c230f1377825cbbcfed83bf499badb6f54c1471"
+      },
+      {
+        "path": "third_party/patches/softhsm2-locked-memory.patch",
+        "sha256": "022492c18d9524935557ad3c6fbef16c93f4f14f33bdba03667c3c2c1a6d8e25"
+      },
+      {
+        "path": "third_party/patches/softhsm2-windows-unicode-paths.patch",
+        "sha256": "0177850fd70de19aae9fd42fd8d87f94cb0b1d7ebd2b91afb1f8ea8812780b3b"
+      },
+      {
+        "path": "third_party/patches/softhsm2-windows-token-handles.patch",
+        "sha256": "278afe5da5848e388e62d489d1b4f6b20123b9296af892a4d76652eb7d351ad1"
+      }
+    ]
+  },
+  "fuzz_corpora": {
+    "version": "ce771805c094d098c25a218bc8e9f7344eccbc5a",
+    "url": "https://github.com/openssl/fuzz-corpora/archive/ce771805c094d098c25a218bc8e9f7344eccbc5a.tar.gz",
+    "commit": "ce771805c094d098c25a218bc8e9f7344eccbc5a",
+    "tree_sha256": "146a6b003c9d6f1ea1d03732dd1a120b0a2f23d522cf31690effca6b42580c76",
+    "patches": []
+  },
+  "wycheproof": {
+    "version": "cb2308fa39a7451e03405ef4796d62dc9924d82d",
+    "url": "https://github.com/C2SP/wycheproof/archive/cb2308fa39a7451e03405ef4796d62dc9924d82d.tar.gz",
+    "commit": "cb2308fa39a7451e03405ef4796d62dc9924d82d",
+    "tree_sha256": "ec905c9e3f1b83b07b42d5b6b853098194bbe50defeedde375cabb6cd94ea0d9",
+    "patches": []
+  }
+}

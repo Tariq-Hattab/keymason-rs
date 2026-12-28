@@ -1,0 +1,86 @@
+--- a/providers/implementations/rands/seed_src_jitter.c
++++ b/providers/implementations/rands/seed_src_jitter.c
+@@ -10,0 +11 @@
++#include <openssl/crypto.h>
+@@ -31,0 +33,8 @@
++static CRYPTO_ONCE jitter_init_once = CRYPTO_ONCE_STATIC_INIT;
++static int jitter_init_result;
++
++static void jitter_init(void)
++{
++    jitter_init_result = jent_entropy_init_ex(0, JENT_FORCE_FIPS);
++}
++
+@@ -155 +164,3 @@
+-    if ((ret = jent_entropy_init_ex(0, JENT_FORCE_FIPS)) != 0) {
++    ret = CRYPTO_THREAD_run_once(&jitter_init_once, jitter_init)
++        ? jitter_init_result : -1;
++    if (ret != 0) {
+--- a/crypto/rand/rand_lib.c
++++ b/crypto/rand/rand_lib.c
+@@ -615,0 +616,4 @@
++    RAND_GLOBAL *dgbl = rand_get_global(libctx);
++
++    if (dgbl == NULL)
++        return NULL;
+@@ -617,4 +620,0 @@
+-    RAND_GLOBAL *dgbl = rand_get_global(libctx);
+-
+-    if (dgbl == NULL)
+-        return NULL;
+@@ -625,2 +625,7 @@
+-    name = "JITTER";
+-    propq = "";
++    if (dgbl->seed_name != NULL) {
++        name = dgbl->seed_name;
++        propq = dgbl->seed_propq;
++    } else {
++        name = "JITTER";
++        propq = "";
++    }
+@@ -665,0 +671,18 @@
++
++/*
++ * Returns the seed source for provider entropy requests. An explicitly
++ * configured seed source is created on first use and *required tells the
++ * caller not to fall back to another source when it is unavailable.
++ */
++EVP_RAND_CTX *ossl_rand_get0_user_seed(OSSL_LIB_CTX *ctx, int *required)
++{
++    RAND_GLOBAL *dgbl = rand_get_global(ctx);
++    EVP_RAND_CTX *seed = ossl_rand_get0_seed_noncreating(ctx);
++
++    *required = dgbl != NULL && dgbl->seed_name != NULL;
++    if (seed == NULL && *required) {
++        rand_get0_primary(ctx, dgbl);
++        seed = ossl_rand_get0_seed_noncreating(ctx);
++    }
++    return seed;
++}
+@@ -777 +800,4 @@
+-        ERR_set_mark();
++        int explicit_seed = dgbl->seed_name != NULL;
++
++        if (!explicit_seed)
++            ERR_set_mark();
+@@ -779 +805,6 @@
+-        ERR_pop_to_mark();
++        if (explicit_seed) {
++            if (seed == NULL)
++                return NULL;
++        } else {
++            ERR_pop_to_mark();
++        }
+--- a/crypto/rand/prov_seed.c
++++ b/crypto/rand/prov_seed.c
+@@ -48 +48,2 @@
+-    EVP_RAND_CTX *rng = ossl_rand_get0_seed_noncreating(ctx);
++    int required;
++    EVP_RAND_CTX *rng = ossl_rand_get0_user_seed(ctx, &required);
+@@ -52,0 +54,2 @@
++    else if (required)
++        return 0;
+--- a/include/crypto/rand.h
++++ b/include/crypto/rand.h
+@@ -140,0 +141 @@
++EVP_RAND_CTX *ossl_rand_get0_user_seed(OSSL_LIB_CTX *ctx, int *required);

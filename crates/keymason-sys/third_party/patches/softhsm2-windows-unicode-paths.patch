@@ -1,0 +1,234 @@
+--- a/src/lib/common/log.h
++++ b/src/lib/common/log.h
+@@ -40,6 +40,16 @@
+ #include <syslog.h>
+ #include <string>
+ 
++#ifdef _WIN32
++/* A UTF-8 path as UTF-16, for the wide Windows file functions. A path that
++   is not valid UTF-8 gives an empty string, which every file function
++   refuses. */
++std::wstring softHSMWidePath(const std::string& path);
++
++/* UTF-16 text as UTF-8 in out. Text that is not valid UTF-16 gives false. */
++bool softHSMUtf8(const wchar_t* text, std::string& out);
++#endif
++
+ /* Unset this define if you don't want to log the source file name and line number */
+ #define SOFTHSM_LOG_FILE_AND_LINE
+ 
+--- a/src/lib/common/log.cpp
++++ b/src/lib/common/log.cpp
+@@ -48,6 +48,31 @@
+ #include "log.h"
+ #include "MutexFactory.h"
+ 
++#ifdef _WIN32
++std::wstring softHSMWidePath(const std::string& path)
++{
++	if (path.empty()) return std::wstring();
++	int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), (int) path.size(), NULL, 0);
++	if (size <= 0) return std::wstring();
++	std::wstring wide(size, L'\0');
++	if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(), (int) path.size(), &wide[0], size) != size)
++		return std::wstring();
++	return wide;
++}
++
++bool softHSMUtf8(const wchar_t* text, std::string& out)
++{
++	int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
++	if (size <= 0) return false;
++	std::string narrow(size, '\0');
++	if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, &narrow[0], size, NULL, NULL) != size)
++		return false;
++	narrow.resize(size - 1);
++	out = narrow;
++	return true;
++}
++#endif
++
+ int softLogLevel = LOG_DEBUG;
+ static FILE* logFile = nullptr;
+ static Mutex* logMutex = nullptr;
+@@ -105,7 +130,11 @@
+ 	}
+ 
+ 	// This function needs to be called in init so it does not need locking
++#ifdef _WIN32
++	logFile = _wfopen(softHSMWidePath(logFilePath).c_str(), L"a");
++#else
+ 	logFile = fopen(logFilePath.c_str(), "a");
++#endif
+ 	if (logFile == nullptr)
+ 	{
+ 		syslog(LOG_ERR, "Failed to open log file: %s, using syslog only", logFilePath.c_str());
+--- a/src/lib/common/SimpleConfigLoader.cpp
++++ b/src/lib/common/SimpleConfigLoader.cpp
+@@ -86,7 +86,11 @@
+ {
+ 	char* configPath = getConfigPath();
+ 
++#ifdef _WIN32
++	FILE* fp = configPath == NULL ? NULL : _wfopen(softHSMWidePath(configPath).c_str(), L"r");
++#else
+ 	FILE* fp = fopen(configPath,"r");
++#endif
+ 
+ 	if (fp == NULL)
+ 	{
+@@ -219,15 +223,15 @@
+ static char *get_user_path(void)
+ {
+ #ifdef _WIN32
+-	char path[512];
+-	const char *home_drive = getenv("HOMEDRIVE");
+-	const char *home_path = getenv("HOMEPATH");
++	const wchar_t *home_drive = _wgetenv(L"HOMEDRIVE");
++	const wchar_t *home_path = _wgetenv(L"HOMEPATH");
+ 
+ 	if (home_drive && home_path) {
+-		snprintf(path, sizeof(path), "%s%s\\softhsm2.conf", home_drive, home_path);
++		std::wstring wide = std::wstring(home_drive) + home_path + L"\\softhsm2.conf";
++		std::string path;
+ 
+-		if (_access(path, 0) == 0)
+-			return strdup(path);
++		if (_waccess(wide.c_str(), 0) == 0 && softHSMUtf8(wide.c_str(), path))
++			return strdup(path.c_str());
+ 	}
+ 	goto fail;
+ #else
+@@ -269,25 +273,22 @@
+ {
+ #ifdef _WIN32
+ 
+-	LPSTR value = NULL;
+-	DWORD size = 0;
+-
+-	size = GetEnvironmentVariableA("SOFTHSM2_CONF", value, size);
++	DWORD size = GetEnvironmentVariableW(L"SOFTHSM2_CONF", NULL, 0);
+ 	if (size == 0) {
+ 		return NULL;
+ 	}
+ 
+-	value = (LPSTR) malloc(size);
+-	if (NULL == value) {
++	std::wstring value(size, L'\0');
++	if (GetEnvironmentVariableW(L"SOFTHSM2_CONF", &value[0], size) != (size - 1)) {
+ 		return NULL;
+ 	}
+ 
+-	if (GetEnvironmentVariableA("SOFTHSM2_CONF", value, size) != (size - 1)) {
+-		free(value);
++	std::string path;
++	if (!softHSMUtf8(value.c_str(), path)) {
+ 		return NULL;
+ 	}
+ 
+-	return value;
++	return strdup(path.c_str());
+ 
+ #else
+ 
+--- a/src/lib/object_store/Directory.cpp
++++ b/src/lib/object_store/Directory.cpp
+@@ -180,16 +180,16 @@
+ 
+ #else
+ 	// Enumerate the directory
+-	std::string pattern;
++	std::wstring pattern;
+ 	intptr_t h;
+-	struct _finddata_t fi;
++	struct _wfinddata_t fi;
+ 
+ 	if ((path.back() == '/') || (path.back() == '\\'))
+-		pattern = path + "*";
++		pattern = softHSMWidePath(path + "*");
+ 	else
+-		pattern = path + "/*";
++		pattern = softHSMWidePath(path + "/*");
+ 	memset(&fi, 0, sizeof(fi));
+-	h = _findfirst(pattern.c_str(), &fi);
++	h = _wfindfirst(pattern.c_str(), &fi);
+ 	if (h == -1)
+ 	{
+ 		// empty directory
+@@ -204,16 +204,25 @@
+ 	// scan files & subdirs
+ 	do {
+ 		// Check if this is the . or .. entry
+-		if (!strcmp(fi.name, ".") || !strcmp(fi.name, ".."))
++		if (!wcscmp(fi.name, L".") || !wcscmp(fi.name, L".."))
+ 			continue;
+ 
++		std::string name;
++		if (!softHSMUtf8(fi.name, name))
++		{
++			ERROR_MSG("Failed to read a name in directory %s", path.c_str());
++			(void) _findclose(h);
++
++			return false;
++		}
++
+ 		if ((fi.attrib & _A_SUBDIR) == 0)
+-			files.push_back(fi.name);
++			files.push_back(name);
+ 		else
+-			subDirs.push_back(fi.name);
++			subDirs.push_back(name);
+ 
+ 		memset(&fi, 0, sizeof(fi));
+-	} while (_findnext(h, &fi) == 0);
++	} while (_wfindnext(h, &fi) == 0);
+ 
+ 	(void) _findclose(h);
+ 
+@@ -236,7 +245,7 @@
+ 	int rv = ::mkdir(fullPath.c_str(), S_IFDIR | ((S_IRWXU | S_IRWXG | S_IRWXO) & ~umask));
+ #else
+ 	(void)umask;
+-	int rv = _mkdir(fullPath.c_str());
++	int rv = _wmkdir(softHSMWidePath(fullPath).c_str());
+ #endif
+ 
+ 	if (rv != 0)
+@@ -266,7 +275,7 @@
+ 		return false;
+ 	}
+ #else
+-	if (_rmdir(fullPath.c_str()) != 0)
++	if (_wrmdir(softHSMWidePath(fullPath).c_str()) != 0)
+ 	{
+ 		ERROR_MSG("Failed to remove directory %s (%s)", fullPath.c_str(), strerror(errno));
+ 		return false;
+@@ -289,7 +298,7 @@
+ 		return false;
+ 	}
+ #else
+-	if (_unlink(fullPath.c_str()) != 0)
++	if (_wunlink(softHSMWidePath(fullPath).c_str()) != 0)
+ 	{
+ 		ERROR_MSG("Failed to remove file %s (%s)", fullPath.c_str(), strerror(errno));
+ 		return false;
+--- a/src/lib/object_store/File.cpp
++++ b/src/lib/object_store/File.cpp
+@@ -161,7 +161,7 @@
+ 		if (forRead && forWrite && create) disposition = OPEN_ALWAYS;
+ 		if (forRead && forWrite && create && truncate) truncateFile = true;
+ 		// Open the file
+-		HANDLE handle = CreateFileA(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
++		HANDLE handle = CreateFileW(softHSMWidePath(path).c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+ 		                            disposition, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+ 		if (handle == INVALID_HANDLE_VALUE)
+ 		{
+@@ -228,7 +228,7 @@
+ 	struct stat buf;
+ 	return stat(path.c_str(), &buf) == 0;
+ #else
+-	return _access(path.c_str(), 0) == 0;
++	return _waccess(softHSMWidePath(path).c_str(), 0) == 0;
+ #endif
+ }
+ 

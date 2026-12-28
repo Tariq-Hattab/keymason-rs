@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Tariq Hattab
+# SPDX-FileContributor: Tariq Hattab
+# SPDX-License-Identifier: Apache-2.0 OR MIT
+
+set -eu
+
+if command -v python >/dev/null 2>&1; then
+  exec python -B .github/scripts/commits.py --file "$1"
+fi
+exec python3 -B .github/scripts/commits.py --file "$1"

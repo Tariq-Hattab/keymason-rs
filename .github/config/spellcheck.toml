@@ -1,0 +1,42 @@
+# Settings for cargo-spellcheck, which CI runs over the doc strings and
+# comments of every crate.
+#   cargo spellcheck --cfg .github/config/spellcheck.toml check --recursive \
+#     --checkers hunspell --code 1
+# The checkers flag keeps only the Hunspell spelling check.
+
+# Check plain // comments as well as doc strings.
+dev_comments = true
+skip_readme = false
+
+[Hunspell]
+lang = "en_US"
+# The folders that hold the dictionaries. "." is the folder of this file. CI
+# installs the en_US dictionary from the hunspell-en-us package in the other.
+search_dirs = [".", "/usr/share/hunspell"]
+# Project words: cryptography terms, product names and acronyms.
+extra_dictionaries = ["keymason.dic"]
+skip_os_lookups = false
+# Without the CI dictionary, the copy built into cargo-spellcheck is used.
+use_builtin = true
+
+[Hunspell.quirks]
+# A word that matches a pattern with no capture group is accepted. A capture
+# group is checked as a word of its own.
+transform_regex = [
+    # A word that holds a digit or an underscore is a number or a name from
+    # code, such as 0x1F, u64, sha512 or CKA_VALUE.
+    "^[A-Za-z0-9_]*[0-9_][A-Za-z0-9_]*$",
+    # A reference such as #12 or §2.
+    "^[#§][0-9]+$",
+    # A power of two, such as 2^32 or 2^r.
+    "^2\\^[0-9a-z]+$",
+    # A version or section number, such as 3.5.9 or C.1.
+    "^[A-Z0-9]+(?:\\.[0-9]+)+$",
+    # Symbols from formulas, paths and JSON.
+    "^[=+<>%~{}ξ]+$",
+    # A possessive. The word before 's is checked.
+    "^(.+)'s$",
+]
+allow_concatenation = false
+allow_dashes = false
+check_footnote_references = false

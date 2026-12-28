@@ -1,0 +1,229 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Check commits and select jobs
+    outputs:
+      plan: ${{ steps.select.outputs.plan }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          clean: false
+      - name: Install Gitleaks
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            -o "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+      - name: Check commits and select jobs
+        id: select
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$BASE_SHA" ]] && git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null; then
+            range="$BASE_SHA..HEAD"
+            git diff --check "$BASE_SHA" HEAD
+          else
+            BASE_SHA=
+            range=--all
+            git diff --check "$(git hash-object -t tree --stdin </dev/null)" HEAD
+          fi
+          "$RUNNER_TEMP/gitleaks" git \
+            --config .github/config/gitleaks.toml \
+            --log-opts="$range --full-history -m" \
+            --redact \
+            --no-banner
+          if [[ -n "$BASE_SHA" || "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 -B .github/scripts/commits.py --since "$BASE_SHA"
+          fi
+          plan=$(python3 -B .github/scripts/changes.py "$BASE_SHA")
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+      - name: Check job selection
+        if: >-
+          contains(fromJSON(steps.select.outputs.plan).tools, 'actions') ||
+          contains(fromJSON(steps.select.outputs.plan).tools, 'python')
+        run: python3 -B -m unittest discover -s .github/scripts
+
+  lint:
+    name: ${{ matrix.tool == 'rust' && 'rustfmt' || format('Lint ({0})', matrix.tool) }}
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.changes.outputs.plan).lint }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - name: Install rustfmt
+        if: matrix.tool == 'rust'
+        run: rustup component add rustfmt --toolchain stable
+      - name: Install Ruff
+        if: matrix.tool == 'python'
+        run: |
+          python3 -m pip install \
+            --no-deps \
+            --only-binary :all: \
+            --require-hashes \
+            -r .github/config/linux-lint-requirements.txt
+      - name: Install shfmt
+        if: matrix.tool == 'shell'
+        run: |
+          tools=$(mktemp -d "$RUNNER_TEMP/checks.XXXXXXXX")
+          curl -fsSL \
+            https://github.com/mvdan/sh/releases/download/v3.12.0/shfmt_v3.12.0_linux_amd64 \
+            -o "$tools/shfmt"
+          echo "d9fbb2a9c33d13f47e7618cf362a914d029d02a6df124064fff04fd688a745ea  $tools/shfmt" | sha256sum --check
+          chmod +x "$tools/shfmt"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Install actionlint
+        if: matrix.tool == 'actions'
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          tools=$(mktemp -d "$RUNNER_TEMP/checks.XXXXXXXX")
+          tar -xzf "$archive" -C "$tools" actionlint
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Check spelling
+        if: matrix.tool == 'typos'
+        uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba
+        with:
+          config: .github/config/typos.toml
+      - name: Check copyright and license information
+        if: matrix.tool == 'reuse'
+        uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5
+      - name: Check formatting and lint
+        if: matrix.tool != 'typos' && matrix.tool != 'reuse'
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: python3 -B .github/scripts/checks.py quality "$TOOL"
+
+  prose:
+    needs: changes
+    uses: ./.github/workflows/prose.yml
+    with:
+      plan: ${{ needs.changes.outputs.plan }}
+
+  advisories:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.plan).audit
+    uses: ./.github/workflows/advisories.yml
+
+  windows:
+    needs: [changes, lint]
+    if: >-
+      fromJSON(needs.changes.outputs.plan).windows[0] ||
+      fromJSON(needs.changes.outputs.plan).mocks
+    uses: ./.github/workflows/windows.yml
+    with:
+      plan: ${{ needs.changes.outputs.plan }}
+
+  macos:
+    needs: [changes, lint]
+    if: fromJSON(needs.changes.outputs.plan).macos[0]
+    uses: ./.github/workflows/macos.yml
+    with:
+      plan: ${{ needs.changes.outputs.plan }}
+
+  hosted:
+    name: docs.rs
+    needs: [changes, lint]
+    if: fromJSON(needs.changes.outputs.plan).hosted
+    runs-on: ubuntu-24.04
+    env:
+      DOCS_RS: "1"
+      RUSTDOCFLAGS: -D warnings
+      RUSTUP_TOOLCHAIN: stable
+      CRATES: ${{ join(fromJSON(needs.changes.outputs.plan).crates, ' ') }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libpcsclite-dev
+          read -ra crates <<< "$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do
+            packages+=(-p "$crate")
+          done
+          cargo doc --locked --release "${packages[@]}" --no-deps
+      - name: Check that a documentation build refuses to initialize
+        if: contains(fromJSON(needs.changes.outputs.plan).crates, 'keymason')
+        run: cargo test --locked --release -p keymason --lib -- documentation_builds_cannot_initialize
+
+  linux_libraries:
+    name: OpenSSL and SoftHSM2
+    needs: [changes, lint]
+    if: fromJSON(needs.changes.outputs.plan).warm_openssl
+    runs-on: ubuntu-24.04
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/linux
+        with:
+          test: ${{ fromJSON(needs.changes.outputs.plan).sys }}
+
+  linux:
+    needs: [changes, lint, linux_libraries]
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.lint.result == 'success' &&
+      (needs.linux_libraries.result == 'success' || needs.linux_libraries.result == 'skipped') &&
+      fromJSON(needs.changes.outputs.plan).has_linux }}
+    uses: ./.github/workflows/linux.yml
+    with:
+      plan: ${{ needs.changes.outputs.plan }}
+
+  fuzz:
+    needs: [changes, lint, linux_libraries]
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.lint.result == 'success' &&
+      (needs.linux_libraries.result == 'success' || needs.linux_libraries.result == 'skipped') &&
+      fromJSON(needs.changes.outputs.plan).fuzz }}
+    uses: ./.github/workflows/fuzz.yml
+
+  release:
+    needs: [changes, lint, prose, advisories, windows, macos, hosted, linux_libraries, linux, fuzz]
+    if: >-
+      ${{ !cancelled() && !failure() &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.changes.result == 'success' && needs.lint.result == 'success' &&
+      needs.linux.result == 'success' && needs.prose.result == 'success' &&
+      fromJSON(needs.changes.outputs.plan).release != '' }}
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ fromJSON(needs.changes.outputs.plan).release }}

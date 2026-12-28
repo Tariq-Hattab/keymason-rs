@@ -1,0 +1,9 @@
+# "Fixture" leaves the data unstated. Name the dataset or file (micr_SEM,
+# the MNE-BIDS participants table) or say "test data".
+extends: existence
+message: "Fixture '%s': name the dataset or file, or say test data."
+level: error
+ignorecase: true
+nonword: true
+tokens:
+  - '\bfixtures?\b'

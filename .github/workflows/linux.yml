@@ -1,0 +1,114 @@
+name: Linux
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: >-
+      ${{ matrix.task == 'check' && matrix.rust == 'stable' &&
+      'Check, docs and Clippy' || matrix.task }} (${{ matrix.rust }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.plan).linux }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+      RUSTDOCFLAGS: -D warnings
+      CRATES: ${{ join(fromJSON(inputs.plan).crates, ' ') }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/linux
+        with:
+          test: ${{ matrix.task == 'test' && matrix.rust == 'stable' && fromJSON(inputs.plan).sys }}
+      - name: Check all features and documentation
+        if: matrix.task == 'check'
+        run: |
+          read -ra crates <<< "$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do
+            packages+=(-p "$crate")
+          done
+          cargo check --locked --release "${packages[@]}" --all-features --all-targets
+          cargo doc --locked --release "${packages[@]}" --all-features --no-deps
+      - name: Check the minimal keystore
+        if: matrix.task == 'check' && fromJSON(inputs.plan).store
+        run: cargo check --locked --release -p keymason-keystore --no-default-features
+      - name: Clippy
+        if: matrix.task == 'check' && matrix.rust == 'stable'
+        run: |
+          read -ra crates <<< "$CRATES"
+          python3 -B .github/scripts/checks.py clippy "${crates[@]}"
+      - name: Prepare a private token and a disposable filesystem
+        if: matrix.task == 'test' && fromJSON(inputs.plan).store
+        run: |
+          umask 077
+          # Only this disposable RAM filesystem is filled by the ENOSPC test.
+          KEYMASON_TEST_FULL_FS_DIR=$(mktemp -d "$HOME/keymason-full.XXXXXXXX")
+          export KEYMASON_TEST_FULL_FS_DIR
+          sudo mount -t tmpfs -o "size=4M,mode=0700,nosuid,nodev,noexec,uid=$(id -u),gid=$(id -g)" \
+            tmpfs "$KEYMASON_TEST_FULL_FS_DIR"
+          token_root=$(mktemp -d "$HOME/keymason-token.XXXXXXXX")
+          mkdir "$token_root/tokens"
+          export SOFTHSM2_CONF="$token_root/softhsm2.conf"
+          printf 'directories.tokendir = %s/tokens\n' "$token_root" > "$SOFTHSM2_CONF"
+          KEYMASON_TEST_PKCS11_MODULE=$(realpath /usr/lib/softhsm/libsofthsm2.so)
+          export KEYMASON_TEST_PKCS11_MODULE
+          {
+            echo "KEYMASON_TEST_FULL_FS_DIR=$KEYMASON_TEST_FULL_FS_DIR"
+            echo "SOFTHSM2_CONF=$SOFTHSM2_CONF"
+            echo "KEYMASON_TEST_PKCS11_MODULE=$KEYMASON_TEST_PKCS11_MODULE"
+          } >> "$GITHUB_ENV"
+      - name: Run release tests
+        if: matrix.task == 'test'
+        run: |
+          umask 077
+          read -ra crates <<< "$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do
+            if [[ "$crate" != keymason-sys ]]; then
+              packages+=(-p "$crate")
+            fi
+            if [[ "$crate" == keymason-keystore ]]; then
+              packages+=(--features keymason-keystore/pkcs11)
+            fi
+          done
+          if ((${#packages[@]})); then
+            cargo test --locked --release "${packages[@]}" --no-fail-fast
+          fi
+      - name: AWS key recovery and rotation
+        if: matrix.task == 'cloud' && fromJSON(inputs.plan).kms
+        run: |
+          umask 077
+          aws --version
+          /usr/bin/python3 -B scripts/ci/test_kms.py
+      - name: Key lifecycle with the AWS, Google Cloud and Azure CLIs
+        if: matrix.task == 'cloud' && fromJSON(inputs.plan).cloud
+        run: |
+          umask 077
+          mkdir -p "$KEYMASON_TEST_DIRECTORY"
+          /usr/bin/python3 -B scripts/ci/test_cloud_cli.py
+      - name: Verify packaged crates
+        id: packages
+        if: matrix.task == 'packages'
+        run: python3 -B scripts/check_packages.py
+      - name: Save verified release packages
+        if: matrix.task == 'packages' && fromJSON(inputs.plan).release != '' && github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            ${{ steps.packages.outputs.directory }}/*.crate
+            ${{ steps.packages.outputs.directory }}/SHA256SUMS

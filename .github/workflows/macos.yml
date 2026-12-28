@@ -1,0 +1,97 @@
+name: macOS
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.95.0
+  CRATES: ${{ join(fromJSON(inputs.plan).macos, ' ') }}
+
+jobs:
+  libraries:
+    name: OpenSSL and SoftHSM2
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/macos
+        with:
+          test: ${{ contains(fromJSON(inputs.plan).macos, 'keymason-sys') }}
+
+  clippy:
+    name: Clippy
+    needs: libraries
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/macos
+      - name: Lint all features and targets
+        run: |
+          read -ra crates <<< "$CRATES"
+          python3 -B .github/scripts/checks.py clippy "${crates[@]}"
+
+  test:
+    name: Rust tests
+    needs: libraries
+    if: join(fromJSON(inputs.plan).macos, ' ') != 'keymason-sys'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          clean: false
+      - uses: ./.github/actions/macos
+      - name: Install the keystore reader and cloud test dependencies
+        if: >-
+          contains(fromJSON(inputs.plan).macos, 'keymason-cloud') ||
+          contains(fromJSON(inputs.plan).macos, 'keymason-keystore')
+        run: |
+          python3 -m venv "$RUNNER_TEMP/keymason-python"
+          python="$RUNNER_TEMP/keymason-python/bin/python"
+          "$python" -m pip install \
+            --disable-pip-version-check \
+            --no-deps \
+            --only-binary :all: \
+            --require-hashes \
+            -r scripts/ci/macos-test-requirements.txt
+          {
+            echo "KEYMASON_TEST_PYTHON=$python"
+            echo "KEYMASON_CLOUD_TEST_PYTHON=$python"
+          } >> "$GITHUB_ENV"
+      - name: Prepare a private SoftHSM2 token
+        if: contains(fromJSON(inputs.plan).macos, 'keymason-keystore')
+        run: |
+          umask 077
+          token_root=$(mktemp -d "$HOME/keymason-token.XXXXXXXX")
+          mkdir "$token_root/tokens"
+          printf 'directories.tokendir = %s/tokens\n' "$token_root" > "$token_root/softhsm2.conf"
+          {
+            echo "SOFTHSM2_CONF=$token_root/softhsm2.conf"
+            echo "KEYMASON_TEST_PKCS11_MODULE=$OPENSSL_DIR/lib/libsofthsm2.dylib"
+          } >> "$GITHUB_ENV"
+      - name: Run release tests
+        run: |
+          umask 077
+          read -ra crates <<< "$CRATES"
+          packages=()
+          for crate in "${crates[@]}"; do
+            if [[ "$crate" != keymason-sys ]]; then
+              packages+=(-p "$crate")
+            fi
+            if [[ "$crate" == keymason-keystore ]]; then
+              packages+=(--features keymason-keystore/pkcs11)
+            fi
+          done
+          cargo test --locked --release "${packages[@]}" --no-fail-fast

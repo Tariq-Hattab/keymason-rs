@@ -1,0 +1,77 @@
+name: OpenSSL and SoftHSM2 on Linux
+description: Build or verify the OpenSSL and SoftHSM2 installation.
+
+inputs:
+  test:
+    description: Run the keymason-sys test suite during setup.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Install prerequisites
+      id: image
+      shell: bash
+      run: |
+        echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
+        sudo apt-get update
+        sudo apt-get install -y libpcsclite-dev softhsm2 perl locales python3-cryptography
+        perl -MIPC::Cmd -MLocale::Maketext::Simple -e 1
+        rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
+        locale_dir=$(mktemp -d "$HOME/keymason-locales.XXXXXXXX")
+        localedef --no-archive -i tr_TR -f UTF-8 "$locale_dir/tr_TR.utf8"
+        {
+          echo "CARGO_TARGET_DIR=$HOME/keymason-target"
+          echo "KEYMASON_SYS_DIR=$HOME/keymason-target/tmp/fips-install"
+          echo "KEYMASON_TEST_DIRECTORY=$HOME/keymason-tests"
+          echo "KEYMASON_TEST_LOCALE_DIR=$locale_dir"
+          echo "KEYMASON_TEST_PYTHON=/usr/bin/python3"
+          echo "KEYMASON_CLOUD_TEST_PYTHON=/usr/bin/python3"
+        } >> "$GITHUB_ENV"
+    # keymason-sys rejects tools and search paths writable by other accounts.
+    # Some tools in /usr/bin link to files under /opt on the hosted runner.
+    - name: Restrict write access to build tools
+      shell: bash
+      run: |
+        sudo find /opt /usr -xdev ! -user root ! -user "$(id -un)" -exec chown -h root {} +
+        sudo find /opt /usr -xdev ! -type l -perm /022 -exec chmod go-w {} +
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: registry
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+    - if: steps.registry.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+    # The sanitizer run compiles a second module from the patched SoftHSM2 sources.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/keymason-target/tmp/fips-install/install
+          ~/keymason-target/tmp/fips-install/build/softhsm2
+        key: >-
+          ${{ format('openssl-softhsm2-{0}-{1}-{2}-{3}', runner.os, runner.arch,
+          steps.image.outputs.version,
+          hashFiles('.github/actions/linux/action.yml', 'Cargo.toml', 'Cargo.lock',
+          'crates/keymason-sys/Cargo.toml',
+          'crates/keymason-sys/build.rs', 'crates/keymason-sys/src/**',
+          'crates/keymason-sys/packaging/**', 'crates/keymason-sys/third_party/**',
+          'crates/keymason-sys/openssl-*.json')) }}
+    - name: Verify the cached installation or build it on a miss
+      shell: bash
+      env:
+        RUN_TESTS: ${{ inputs.test }}
+      run: |
+        umask 077
+        if [[ "$RUN_TESTS" == true ]]; then
+          cargo test --locked --release -p keymason-sys
+        else
+          cargo run --locked --release -p keymason-sys -- "$KEYMASON_SYS_DIR"
+        fi
+        {
+          echo "OPENSSL_DIR=$KEYMASON_SYS_DIR/install"
+          echo "OPENSSL_LIBS=ssl:crypto:jitterentropy"
+          echo "OPENSSL_STATIC=1"
+        } >> "$GITHUB_ENV"
